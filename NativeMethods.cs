@@ -47,6 +47,8 @@ internal static unsafe class NativeMethods
     // DWM attributes
     public const uint DWMWA_CLOAKED = 14;
     public const uint DWMWA_USE_IMMERSIVE_DARK_MODE = 20;
+    public const uint DWMWA_WINDOW_CORNER_PREFERENCE = 33;
+    public const int DWMWCP_ROUND = 2;
 
     // DisplayConfig constants
     public const uint QDC_ONLY_ACTIVE_PATHS = 0x00000002;
@@ -372,6 +374,10 @@ internal static unsafe class NativeMethods
     // Shcore
     [DllImport("shcore.dll")]
     public static extern int GetDpiForMonitor(IntPtr hmonitor, int dpiType, out uint dpiX, out uint dpiY);
+
+    // UxTheme
+    [DllImport("uxtheme.dll", CharSet = CharSet.Unicode)]
+    public static extern int SetWindowTheme(IntPtr hWnd, string? pszSubAppName, string? pszSubIdList);
 
     public static string GetWindowClassName(IntPtr hwnd)
     {

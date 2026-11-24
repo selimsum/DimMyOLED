@@ -13,13 +13,34 @@ internal sealed class MonitorInfo
     public required NativeMethods.RECT WorkArea { get; init; }
     public required bool IsPrimary { get; init; }
 
+    public string ShortName
+    {
+        get
+        {
+            if (!string.IsNullOrWhiteSpace(FriendlyName))
+            {
+                return FriendlyName.Trim();
+            }
+
+            string displayLabel = DeviceName;
+            const string prefix = @"\\.\DISPLAY";
+            if (displayLabel.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+            {
+                string suffix = displayLabel[prefix.Length..].Trim();
+                displayLabel = string.IsNullOrEmpty(suffix) ? "Display" : $"Display {suffix}";
+            }
+
+            return !string.IsNullOrWhiteSpace(HardwareId)
+                ? $"{displayLabel} ({HardwareId})"
+                : displayLabel;
+        }
+    }
+
     public string DisplayLabel
     {
         get
         {
-            string name = !string.IsNullOrWhiteSpace(FriendlyName)
-                ? FriendlyName
-                : (!string.IsNullOrWhiteSpace(HardwareId) ? HardwareId : DeviceName);
+            string name = ShortName;
             string hwTag = !string.IsNullOrWhiteSpace(HardwareId) && !name.Contains(HardwareId, StringComparison.OrdinalIgnoreCase)
                 ? $" [{HardwareId}]"
                 : string.Empty;
@@ -93,6 +114,13 @@ internal static unsafe class MonitorDetector
             {
                 return preferred;
             }
+        }
+
+        var namedOled = monitors.FirstOrDefault(m =>
+            m.FriendlyName.Contains("OLED", StringComparison.OrdinalIgnoreCase));
+        if (namedOled is not null)
+        {
+            return namedOled;
         }
 
         var exactSdc = monitors.FirstOrDefault(m =>

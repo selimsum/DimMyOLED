@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Drawing.Drawing2D;
 using Microsoft.Win32;
 
 namespace DimMyOLED;
@@ -12,10 +13,30 @@ internal enum DimmingState
     DeepBlackout
 }
 
+internal enum ActiveWakeReason
+{
+    None,
+    Paused,
+    TimedPause,
+    SingleMonitorStandby,
+    CursorOnTarget,
+    KeyboardFocus,
+    FullscreenApp,
+    PreviewActive
+}
+
+internal enum PreviewMode
+{
+    None,
+    NormalDim,
+    DeepBlackout
+}
+
 internal sealed class DimmingController : IDisposable
 {
     private const int SteadyIntervalMs = 33;
     private const int FadeIntervalMs = 16;
+    private const int SaveDebounceMs = 300;
     private const double WakeFadeMs = 150.0;
     private const double NormalDimFadeMs = 350.0;
     private const double DeepBlackoutFadeMs = 800.0;
@@ -33,6 +54,7 @@ internal sealed class DimmingController : IDisposable
 
     private readonly SynchronizationContext _uiContext;
     private readonly System.Windows.Forms.Timer _timer;
+    private readonly System.Windows.Forms.Timer _saveDebounceTimer;
     private readonly NativeMethods.WinEventDelegate _winEventDelegate;
     private IntPtr _winEventHook;
 
@@ -40,11 +62,19 @@ internal sealed class DimmingController : IDisposable
     private List<MonitorInfo> _monitors = [];
     private MonitorInfo? _targetMonitor;
     private OledOverlayWindow? _overlay;
+    private MonitorIdentifyForm? _identifyForm;
 
     private DimmingState _state = DimmingState.ActiveBright;
+    private ActiveWakeReason _wakeReason = ActiveWakeReason.None;
     private DateTime _lastActiveUtc = DateTime.UtcNow;
     private DateTime _lastFullscreenCheckUtc = DateTime.MinValue;
     private bool _hasFullscreenOnTarget;
+
+    private DateTime? _pausedUntilUtc;
+    private int _lastReportedPauseMinutes = -1;
+    private PreviewMode _previewMode = PreviewMode.None;
+    private DateTime _previewUntilUtc = DateTime.MinValue;
+    private bool _hasPendingDiskSave;
 
     private bool _keyboardWakeLatched;
     private NativeMethods.POINT _mousePosAtKeyboardWake;
@@ -58,12 +88,43 @@ internal sealed class DimmingController : IDisposable
     private bool _disposed;
 
     public event Action? StatusChanged;
+    public event Action? SettingsChanged;
 
     public DimmingState CurrentState => _state;
+    public ActiveWakeReason WakeReason => _wakeReason;
     public int CurrentDimPercent => (int)Math.Round(_currentAlpha / 255.0 * 100.0);
     public MonitorInfo? TargetMonitor => _targetMonitor;
     public IReadOnlyList<MonitorInfo> Monitors => _monitors;
     public AppSettings Settings => _settings;
+    public bool IsSingleMonitorMode => _monitors.Count <= 1;
+    public DateTime? PausedUntilUtc => _pausedUntilUtc;
+    public TimeSpan? RemainingPauseTime => _pausedUntilUtc is DateTime u && u > DateTime.UtcNow ? u - DateTime.UtcNow : null;
+    public bool IsTimedPauseActive => _pausedUntilUtc is DateTime u && u > DateTime.UtcNow;
+    public bool IsPreviewActive => _previewMode != PreviewMode.None && DateTime.UtcNow < _previewUntilUtc;
+    public PreviewMode CurrentPreviewMode => IsPreviewActive ? _previewMode : PreviewMode.None;
+
+    public string GetStateSummary() => _state switch
+    {
+        DimmingState.Disabled when IsTimedPauseActive =>
+            $"Paused ({Math.Max(1, (int)Math.Ceiling(RemainingPauseTime!.Value.TotalMinutes))}m left)",
+        DimmingState.Disabled => "Paused",
+        DimmingState.ActiveBright => _wakeReason switch
+        {
+            ActiveWakeReason.SingleMonitorStandby => "Standby — Single monitor",
+            ActiveWakeReason.FullscreenApp => "Bright — Fullscreen app",
+            ActiveWakeReason.KeyboardFocus => "Bright — Keyboard focus",
+            ActiveWakeReason.CursorOnTarget => "Bright — Cursor on screen",
+            _ => "Bright (0%)"
+        },
+        DimmingState.Lingering => "Lingering (0%)",
+        DimmingState.NormalDim when _wakeReason == ActiveWakeReason.PreviewActive =>
+            $"Previewing ({CurrentDimPercent}%)",
+        DimmingState.NormalDim => $"Dimmed ({CurrentDimPercent}%)",
+        DimmingState.DeepBlackout when _wakeReason == ActiveWakeReason.PreviewActive =>
+            $"Previewing Blackout ({CurrentDimPercent}%)",
+        DimmingState.DeepBlackout => $"Blackout ({CurrentDimPercent}%)",
+        _ => "Active"
+    };
 
     public DimmingController(AppSettings settings)
     {
@@ -82,6 +143,16 @@ internal sealed class DimmingController : IDisposable
 
         SystemEvents.DisplaySettingsChanged += OnDisplaySettingsChanged;
 
+        _saveDebounceTimer = new System.Windows.Forms.Timer
+        {
+            Interval = SaveDebounceMs
+        };
+        _saveDebounceTimer.Tick += (_, _) =>
+        {
+            _saveDebounceTimer.Stop();
+            FlushPendingDiskSave();
+        };
+
         RefreshMonitors();
 
         _timer = new System.Windows.Forms.Timer
@@ -92,24 +163,65 @@ internal sealed class DimmingController : IDisposable
         _timer.Start();
     }
 
-    public void UpdateSettings(AppSettings updatedSettings, bool persist = true)
+    public bool UpdateSettings(AppSettings updatedSettings, bool persist = true, bool deferDiskSave = false) =>
+        UpdateSettings(updatedSettings, out _, persist, deferDiskSave);
+
+    public bool UpdateSettings(
+        AppSettings updatedSettings,
+        out string? errorMessage,
+        bool persist = true,
+        bool deferDiskSave = false)
     {
+        errorMessage = null;
+        AppSettings next = updatedSettings.Clone();
+
         bool monitorPreferenceChanged = !string.Equals(
             _settings.PreferredMonitorId,
-            updatedSettings.PreferredMonitorId,
+            next.PreferredMonitorId,
             StringComparison.OrdinalIgnoreCase);
-        bool taskbarCutoutChanged = _settings.TaskbarCutoutEnabled != updatedSettings.TaskbarCutoutEnabled;
-        bool startWithWindowsChanged = _settings.StartWithWindows != updatedSettings.StartWithWindows;
+        bool taskbarCutoutChanged = _settings.TaskbarCutoutEnabled != next.TaskbarCutoutEnabled;
+        bool startWithWindowsChanged = _settings.StartWithWindows != next.StartWithWindows;
+        bool wasDisabled = !_settings.Enabled;
 
-        _settings = updatedSettings.Clone();
-        if (persist)
+        if (!next.Enabled || (wasDisabled && next.Enabled))
         {
-            _settings.Save();
+            _pausedUntilUtc = null;
+            _lastReportedPauseMinutes = -1;
         }
 
-        if (startWithWindowsChanged)
+        if (!next.Enabled && _previewMode != PreviewMode.None)
         {
-            _settings.SyncStartWithWindows();
+            _previewMode = PreviewMode.None;
+            _previewUntilUtc = DateTime.MinValue;
+        }
+
+        bool success = true;
+        if (startWithWindowsChanged && !next.SyncStartWithWindows(out string? regError))
+        {
+            next.StartWithWindows = _settings.StartWithWindows;
+            errorMessage = regError;
+            success = false;
+        }
+
+        _settings = next;
+        if (persist)
+        {
+            if (deferDiskSave)
+            {
+                _hasPendingDiskSave = true;
+                _saveDebounceTimer.Stop();
+                _saveDebounceTimer.Start();
+            }
+            else
+            {
+                _saveDebounceTimer.Stop();
+                _hasPendingDiskSave = false;
+                if (!_settings.TrySave(out string? saveErr) && errorMessage is null)
+                {
+                    errorMessage = saveErr;
+                    success = false;
+                }
+            }
         }
 
         if (monitorPreferenceChanged)
@@ -126,7 +238,88 @@ internal sealed class DimmingController : IDisposable
             _keyboardWakeLatched = false;
         }
 
+        SettingsChanged?.Invoke();
         EvaluateState(DateTime.UtcNow, forceNotification: true);
+        return success;
+    }
+
+    public void PauseFor(TimeSpan duration)
+    {
+        if (duration <= TimeSpan.Zero)
+        {
+            ResumeFromPause();
+            return;
+        }
+
+        _pausedUntilUtc = DateTime.UtcNow + duration;
+        _lastReportedPauseMinutes = Math.Max(1, (int)Math.Ceiling(duration.TotalMinutes));
+        _previewMode = PreviewMode.None;
+        _previewUntilUtc = DateTime.MinValue;
+
+        SettingsChanged?.Invoke();
+        EvaluateState(DateTime.UtcNow, forceNotification: true);
+    }
+
+    public void ResumeFromPause()
+    {
+        _pausedUntilUtc = null;
+        _lastReportedPauseMinutes = -1;
+        _lastActiveUtc = DateTime.UtcNow;
+
+        if (!_settings.Enabled)
+        {
+            var next = _settings.Clone();
+            next.Enabled = true;
+            UpdateSettings(next, persist: true, deferDiskSave: false);
+            return;
+        }
+
+        SettingsChanged?.Invoke();
+        EvaluateState(DateTime.UtcNow, forceNotification: true);
+    }
+
+    public void TriggerPreview(PreviewMode mode, double durationSeconds = 3.0)
+    {
+        if (mode == PreviewMode.None || durationSeconds <= 0.0)
+        {
+            CancelPreview();
+            return;
+        }
+
+        _previewMode = mode;
+        _previewUntilUtc = DateTime.UtcNow.AddSeconds(durationSeconds);
+        EvaluateState(DateTime.UtcNow, forceNotification: true);
+    }
+
+    public void CancelPreview()
+    {
+        if (_previewMode == PreviewMode.None)
+        {
+            return;
+        }
+
+        _previewMode = PreviewMode.None;
+        _previewUntilUtc = DateTime.MinValue;
+        _lastActiveUtc = DateTime.UtcNow;
+        EvaluateState(DateTime.UtcNow, forceNotification: true);
+    }
+
+    public void IdentifyTargetMonitor()
+    {
+        if (_disposed || _targetMonitor is null)
+        {
+            return;
+        }
+
+        if (_identifyForm is not null && !_identifyForm.IsDisposed)
+        {
+            _identifyForm.Close();
+            _identifyForm.Dispose();
+        }
+
+        _identifyForm = new MonitorIdentifyForm(_targetMonitor);
+        _identifyForm.FormClosed += (_, _) => _identifyForm = null;
+        _identifyForm.Show();
     }
 
     public void RefreshMonitors()
@@ -174,6 +367,15 @@ internal sealed class DimmingController : IDisposable
         StatusChanged?.Invoke();
     }
 
+    private void FlushPendingDiskSave()
+    {
+        if (_hasPendingDiskSave)
+        {
+            _hasPendingDiskSave = false;
+            _settings.TrySave(out _);
+        }
+    }
+
     private void OnDisplaySettingsChanged(object? sender, EventArgs e)
     {
         if (_disposed)
@@ -186,6 +388,7 @@ internal sealed class DimmingController : IDisposable
             if (!_disposed)
             {
                 RefreshMonitors();
+                SettingsChanged?.Invoke();
                 EvaluateState(DateTime.UtcNow, forceNotification: true);
             }
         }, null);
@@ -245,12 +448,76 @@ internal sealed class DimmingController : IDisposable
         }
 
         DimmingState previousState = _state;
+        ActiveWakeReason previousWakeReason = _wakeReason;
         byte previousAlpha = _currentAlpha;
+
+        bool pauseExpired = false;
+        bool pauseMinuteChanged = false;
+        if (_pausedUntilUtc is DateTime pausedUntil)
+        {
+            TimeSpan remaining = pausedUntil - nowUtc;
+            if (remaining <= TimeSpan.Zero)
+            {
+                _pausedUntilUtc = null;
+                _lastReportedPauseMinutes = -1;
+                _lastActiveUtc = nowUtc;
+                pauseExpired = true;
+            }
+            else
+            {
+                int remainingMinutes = Math.Max(1, (int)Math.Ceiling(remaining.TotalMinutes));
+                if (remainingMinutes != _lastReportedPauseMinutes)
+                {
+                    _lastReportedPauseMinutes = remainingMinutes;
+                    pauseMinuteChanged = true;
+                }
+            }
+        }
+
+        bool previewExpired = false;
+        if (_previewMode != PreviewMode.None && nowUtc >= _previewUntilUtc)
+        {
+            _previewMode = PreviewMode.None;
+            _previewUntilUtc = DateTime.MinValue;
+            _lastActiveUtc = nowUtc;
+            previewExpired = true;
+        }
 
         if (!_settings.Enabled)
         {
             _state = DimmingState.Disabled;
+            _wakeReason = ActiveWakeReason.Paused;
             _keyboardWakeLatched = false;
+            SetFadeTarget(0, WakeFadeMs);
+        }
+        else if (IsTimedPauseActive)
+        {
+            _state = DimmingState.Disabled;
+            _wakeReason = ActiveWakeReason.TimedPause;
+            _keyboardWakeLatched = false;
+            SetFadeTarget(0, WakeFadeMs);
+        }
+        else if (_previewMode != PreviewMode.None)
+        {
+            _wakeReason = ActiveWakeReason.PreviewActive;
+            if (_previewMode == PreviewMode.DeepBlackout)
+            {
+                _state = DimmingState.DeepBlackout;
+                SetFadeTarget(PercentToAlpha(_settings.DeepBlackoutPercent), WakeFadeMs);
+            }
+            else
+            {
+                _state = DimmingState.NormalDim;
+                SetFadeTarget(PercentToAlpha(_settings.NormalDimPercent), WakeFadeMs);
+            }
+        }
+        else if (_monitors.Count <= 1)
+        {
+            _state = DimmingState.ActiveBright;
+            _wakeReason = ActiveWakeReason.SingleMonitorStandby;
+            _keyboardWakeLatched = false;
+            _hasFullscreenOnTarget = false;
+            _lastActiveUtc = nowUtc;
             SetFadeTarget(0, WakeFadeMs);
         }
         else
@@ -293,19 +560,21 @@ internal sealed class DimmingController : IDisposable
                 _hasFullscreenOnTarget = false;
             }
 
-            bool shouldBeBright =
-                isCursorOnTarget ||
-                (_settings.SmartKeyboardWakeEnabled && _keyboardWakeLatched) ||
-                (_settings.FullscreenBypassEnabled && _hasFullscreenOnTarget);
+            bool fullscreenWake = _settings.FullscreenBypassEnabled && _hasFullscreenOnTarget;
+            bool keyboardWake = _settings.SmartKeyboardWakeEnabled && _keyboardWakeLatched;
 
-            if (shouldBeBright)
+            if (isCursorOnTarget || fullscreenWake || keyboardWake)
             {
                 _state = DimmingState.ActiveBright;
+                _wakeReason = isCursorOnTarget
+                    ? ActiveWakeReason.CursorOnTarget
+                    : (fullscreenWake ? ActiveWakeReason.FullscreenApp : ActiveWakeReason.KeyboardFocus);
                 _lastActiveUtc = nowUtc;
                 SetFadeTarget(0, WakeFadeMs);
             }
             else
             {
+                _wakeReason = ActiveWakeReason.None;
                 double inactiveSeconds = (nowUtc - _lastActiveUtc).TotalSeconds;
                 if (inactiveSeconds < _settings.LingerDelaySeconds)
                 {
@@ -328,7 +597,18 @@ internal sealed class DimmingController : IDisposable
 
         AdvanceFade();
 
-        if (forceNotification || _state != previousState || _currentAlpha != previousAlpha)
+        if (pauseExpired || pauseMinuteChanged)
+        {
+            SettingsChanged?.Invoke();
+        }
+
+        if (forceNotification ||
+            pauseExpired ||
+            pauseMinuteChanged ||
+            previewExpired ||
+            _state != previousState ||
+            _wakeReason != previousWakeReason ||
+            _currentAlpha != previousAlpha)
         {
             StatusChanged?.Invoke();
         }
@@ -479,8 +759,19 @@ internal sealed class DimmingController : IDisposable
         _disposed = true;
         SystemEvents.DisplaySettingsChanged -= OnDisplaySettingsChanged;
 
+        _saveDebounceTimer.Stop();
+        FlushPendingDiskSave();
+        _saveDebounceTimer.Dispose();
+
         _timer.Stop();
         _timer.Dispose();
+
+        if (_identifyForm is not null && !_identifyForm.IsDisposed)
+        {
+            _identifyForm.Close();
+            _identifyForm.Dispose();
+            _identifyForm = null;
+        }
 
         if (_winEventHook != IntPtr.Zero)
         {
@@ -490,5 +781,135 @@ internal sealed class DimmingController : IDisposable
 
         _overlay?.Dispose();
         _overlay = null;
+    }
+
+    private sealed class MonitorIdentifyForm : Form
+    {
+        private readonly System.Windows.Forms.Timer _closeTimer;
+        private readonly Font _titleFont;
+        private readonly Font _detailFont;
+
+        public MonitorIdentifyForm(MonitorInfo target)
+        {
+            FormBorderStyle = FormBorderStyle.None;
+            StartPosition = FormStartPosition.Manual;
+            ShowInTaskbar = false;
+            TopMost = true;
+            BackColor = Color.FromArgb(9, 9, 11);
+            ForeColor = Color.FromArgb(244, 244, 245);
+            AutoScaleMode = AutoScaleMode.None;
+
+            double dpiScale = 1.0;
+            if (target.HMonitor != IntPtr.Zero &&
+                NativeMethods.GetDpiForMonitor(target.HMonitor, 0, out uint dpiX, out uint _) == 0 &&
+                dpiX >= 96)
+            {
+                dpiScale = dpiX / 96.0;
+            }
+
+            int width = (int)Math.Round(400 * dpiScale);
+            int height = (int)Math.Round(108 * dpiScale);
+            int left = target.Bounds.Left + (target.Bounds.Width - width) / 2;
+            int top = target.Bounds.Top + (target.Bounds.Height - height) / 2;
+            Bounds = new Rectangle(left, top, width, height);
+
+            _titleFont = new Font("Segoe UI", 14f, FontStyle.Bold);
+            _detailFont = new Font("Segoe UI", 10f);
+
+            var layout = new TableLayoutPanel
+            {
+                Dock = DockStyle.Fill,
+                ColumnCount = 1,
+                RowCount = 2,
+                Padding = new Padding(
+                    (int)Math.Round(18 * dpiScale),
+                    (int)Math.Round(16 * dpiScale),
+                    (int)Math.Round(18 * dpiScale),
+                    (int)Math.Round(16 * dpiScale)),
+                BackColor = BackColor
+            };
+            layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            layout.RowStyles.Add(new RowStyle(SizeType.Percent, 55));
+            layout.RowStyles.Add(new RowStyle(SizeType.Percent, 45));
+
+            var titleLabel = new Label
+            {
+                Text = $"Target Display: {target.ShortName}",
+                Font = _titleFont,
+                ForeColor = Color.FromArgb(56, 189, 248),
+                Dock = DockStyle.Fill,
+                TextAlign = ContentAlignment.MiddleCenter,
+                AutoEllipsis = true
+            };
+
+            string role = target.IsPrimary ? "Primary" : "Secondary";
+            var detailLabel = new Label
+            {
+                Text = $"{target.Bounds.Width} × {target.Bounds.Height}  ·  {role}  ·  DimMyOLED Target",
+                Font = _detailFont,
+                ForeColor = Color.FromArgb(228, 228, 231),
+                Dock = DockStyle.Fill,
+                TextAlign = ContentAlignment.MiddleCenter,
+                AutoEllipsis = true
+            };
+
+            layout.Controls.Add(titleLabel, 0, 0);
+            layout.Controls.Add(detailLabel, 0, 1);
+            Controls.Add(layout);
+
+            Paint += (_, e) =>
+            {
+                using var pen = new Pen(Color.FromArgb(56, 189, 248), Math.Max(2f, (float)(2.0 * dpiScale)));
+                e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+                e.Graphics.DrawRectangle(pen, 1, 1, ClientSize.Width - 3, ClientSize.Height - 3);
+            };
+
+            _closeTimer = new System.Windows.Forms.Timer { Interval = 2200 };
+            _closeTimer.Tick += (_, _) =>
+            {
+                _closeTimer.Stop();
+                Close();
+            };
+            _closeTimer.Start();
+        }
+
+        protected override bool ShowWithoutActivation => true;
+
+        protected override CreateParams CreateParams
+        {
+            get
+            {
+                CreateParams cp = base.CreateParams;
+                cp.ExStyle |= unchecked((int)(
+                    NativeMethods.WS_EX_TOPMOST |
+                    NativeMethods.WS_EX_TOOLWINDOW |
+                    NativeMethods.WS_EX_NOACTIVATE |
+                    NativeMethods.WS_EX_TRANSPARENT));
+                return cp;
+            }
+        }
+
+        protected override void OnHandleCreated(EventArgs e)
+        {
+            base.OnHandleCreated(e);
+            int corner = NativeMethods.DWMWCP_ROUND;
+            _ = NativeMethods.DwmSetWindowAttribute(
+                Handle,
+                NativeMethods.DWMWA_WINDOW_CORNER_PREFERENCE,
+                ref corner,
+                sizeof(int));
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+            {
+                _closeTimer.Stop();
+                _closeTimer.Dispose();
+                _titleFont.Dispose();
+                _detailFont.Dispose();
+            }
+            base.Dispose(disposing);
+        }
     }
 }

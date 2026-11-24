@@ -39,9 +39,16 @@ internal sealed class AppSettings
         }
 
         NormalDimPercent = Math.Clamp(NormalDimPercent, 10, 95);
-        LingerDelaySeconds = Math.Clamp(Math.Round(LingerDelaySeconds, 2), 0.2, 15.0);
+        LingerDelaySeconds = Math.Clamp(Math.Round(LingerDelaySeconds, 1), 0.2, 15.0);
         DeepBlackoutPercent = Math.Clamp(DeepBlackoutPercent, 80, 100);
         DeepBlackoutTimeoutMinutes = Math.Clamp(DeepBlackoutTimeoutMinutes, 1, 60);
+    }
+
+    public static AppSettings CreateDefaults()
+    {
+        var defaults = new AppSettings();
+        defaults.Clamp();
+        return defaults;
     }
 
     public AppSettings Clone()
@@ -71,9 +78,7 @@ internal sealed class AppSettings
             // Fall back to default settings if file is unreadable or corrupt.
         }
 
-        var defaults = new AppSettings();
-        defaults.Clamp();
-        return defaults;
+        return CreateDefaults();
     }
 
     public void Save()
@@ -84,33 +89,57 @@ internal sealed class AppSettings
         File.WriteAllText(SettingsFilePath, json);
     }
 
-    public void SyncStartWithWindows()
+    public bool TrySave(out string? errorMessage)
     {
+        try
+        {
+            Save();
+            errorMessage = null;
+            return true;
+        }
+        catch (Exception ex)
+        {
+            errorMessage = $"Could not save settings to disk ({ex.Message}).";
+            return false;
+        }
+    }
+
+    public void SyncStartWithWindows() => _ = SyncStartWithWindows(out _);
+
+    public bool SyncStartWithWindows(out string? errorMessage)
+    {
+        errorMessage = null;
         try
         {
             using RegistryKey? key = Registry.CurrentUser.OpenSubKey(RunRegistryPath, writable: true)
                 ?? Registry.CurrentUser.CreateSubKey(RunRegistryPath, writable: true);
             if (key is null)
             {
-                return;
+                errorMessage = "Could not update Windows startup entry (permission denied or restricted policy).";
+                return false;
             }
 
             if (StartWithWindows)
             {
                 string? exePath = Environment.ProcessPath;
-                if (!string.IsNullOrWhiteSpace(exePath))
+                if (string.IsNullOrWhiteSpace(exePath))
                 {
-                    key.SetValue(RunValueName, $"\"{exePath}\" --minimized");
+                    errorMessage = "Could not determine executable path for Windows startup entry.";
+                    return false;
                 }
+                key.SetValue(RunValueName, $"\"{exePath}\" --minimized");
             }
             else
             {
                 key.DeleteValue(RunValueName, throwOnMissingValue: false);
             }
+
+            return true;
         }
         catch
         {
-            // Registry write may fail under restricted environments; keep app running.
+            errorMessage = "Could not update Windows startup entry (permission denied or restricted policy).";
+            return false;
         }
     }
 }

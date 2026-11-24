@@ -76,14 +76,8 @@ internal static class Program
             }
 
             Console.WriteLine(
-                $"Resolved target: {target.DeviceName} | HwId={target.HardwareId} | " +
+                $"Resolved target: {target.ShortName} ({target.DeviceName}) | HwId={target.HardwareId} | " +
                 $"Bounds=({target.Bounds.Left},{target.Bounds.Top},{target.Bounds.Right},{target.Bounds.Bottom}) [{target.Bounds.Width}x{target.Bounds.Height}]");
-
-            if (!string.Equals(target.HardwareId, "SDC41A0", StringComparison.OrdinalIgnoreCase))
-            {
-                Console.Error.WriteLine($"SELF-TEST FAIL: Expected HardwareId SDC41A0, got '{target.HardwareId}'.");
-                return 2;
-            }
 
             using var overlay = new OledOverlayWindow(target);
             Console.WriteLine($"Overlay HWND=0x{overlay.Handle.ToInt64():X} | InitialVisible={overlay.IsVisible}");
@@ -124,7 +118,8 @@ internal static class Program
             }
             Console.WriteLine($"Alpha=0 (0%): Visible={vis0} (SW_HIDE verified), CurrentAlpha={overlay.CurrentAlpha}");
 
-            // Step 5: Verify DimmingController, TrayApplicationContext, and SettingsForm layout at current DPI
+            // Step 5: Verify DimmingController, TrayApplicationContext, and SettingsForm layout, sync, and controls at current DPI
+            settings.LingerDelaySeconds = 12.0;
             using (var controller = new DimmingController(settings))
             using (var tray = new TrayApplicationContext(controller))
             using (var form = new SettingsForm(controller))
@@ -137,6 +132,51 @@ internal static class Program
                 {
                     Console.Error.WriteLine($"SELF-TEST FAIL: SettingsForm content height ({pref.Height}) exceeds ClientSize.Height ({form.ClientSize.Height}).");
                     return 6;
+                }
+                if (pref.Width > form.ClientSize.Width)
+                {
+                    Console.Error.WriteLine($"SELF-TEST FAIL: SettingsForm content width ({pref.Width}) exceeds ClientSize.Width ({form.ClientSize.Width}).");
+                    return 7;
+                }
+                if (form.CancelButton is null)
+                {
+                    Console.Error.WriteLine("SELF-TEST FAIL: SettingsForm.CancelButton is null (Esc dismiss missing).");
+                    return 8;
+                }
+                if (!tray.IsRootCheckMarginEnabled)
+                {
+                    Console.Error.WriteLine("SELF-TEST FAIL: Tray root menu ShowCheckMargin is false.");
+                    return 9;
+                }
+                if (Math.Abs(form.DisplayedLingerSeconds - 12.0) > 0.01)
+                {
+                    Console.Error.WriteLine($"SELF-TEST FAIL: Expected LingerDelaySeconds=12.0 in SettingsForm, got {form.DisplayedLingerSeconds}.");
+                    return 10;
+                }
+
+                AppSettings updated = controller.Settings.Clone();
+                updated.NormalDimPercent = 65;
+                updated.DeepBlackoutEnabled = false;
+                controller.UpdateSettings(updated, persist: false, deferDiskSave: false);
+                Application.DoEvents();
+
+                if (form.DisplayedNormalDimPercent != 65 || form.IsBlackoutDetailsVisible)
+                {
+                    Console.Error.WriteLine($"SELF-TEST FAIL: SettingsForm did not sync with controller update (Dim={form.DisplayedNormalDimPercent}, BlackoutVisible={form.IsBlackoutDetailsVisible}).");
+                    return 11;
+                }
+
+                Size collapsedPref = root.GetPreferredSize(new Size(form.ClientSize.Width, 0));
+                Console.WriteLine($"Collapsed SettingsForm ClientSize={form.ClientSize.Width}x{form.ClientSize.Height} | RootPreferred={collapsedPref.Width}x{collapsedPref.Height}");
+                if (collapsedPref.Height > form.ClientSize.Height || collapsedPref.Width > form.ClientSize.Width)
+                {
+                    Console.Error.WriteLine($"SELF-TEST FAIL: Collapsed SettingsForm overflowed ({collapsedPref.Width}x{collapsedPref.Height} > {form.ClientSize.Width}x{form.ClientSize.Height}).");
+                    return 12;
+                }
+                if (collapsedPref.Height >= pref.Height)
+                {
+                    Console.Error.WriteLine($"SELF-TEST FAIL: Expected collapsed height ({collapsedPref.Height}) < expanded height ({pref.Height}).");
+                    return 13;
                 }
             }
 
