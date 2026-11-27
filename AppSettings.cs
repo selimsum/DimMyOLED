@@ -77,7 +77,7 @@ internal sealed class AppSettings
         }
 
         NormalDimPercent = Math.Clamp(NormalDimPercent, 10, 95);
-        LingerDelaySeconds = Math.Clamp(Math.Round(LingerDelaySeconds, 1), 0.2, 60.0);
+        LingerDelaySeconds = Math.Clamp(Math.Round(LingerDelaySeconds, 1), 1.0, 60.0);
         ProgressiveDurationSeconds = Math.Clamp(ProgressiveDurationSeconds, 5, 3600);
         DeepBlackoutPercent = Math.Clamp(DeepBlackoutPercent, 80, 100);
         DeepBlackoutTimeoutMinutes = Math.Clamp(DeepBlackoutTimeoutMinutes, 1, 60);

@@ -1794,3 +1794,115 @@ internal sealed class FluentSegmentedControl : Control, IFluentThemed
         }
     }
 }
+
+internal sealed class FluentInfoBadge : Control, IFluentThemed
+{
+    private ThemePalette _palette = ThemeManager.LightPalette;
+    private bool _hovered;
+
+    public FluentInfoBadge()
+    {
+        SetStyle(
+            ControlStyles.UserPaint |
+            ControlStyles.AllPaintingInWmPaint |
+            ControlStyles.OptimizedDoubleBuffer |
+            ControlStyles.ResizeRedraw,
+            true);
+        SetStyle(ControlStyles.Selectable, false);
+        TabStop = false;
+        AccessibleRole = AccessibleRole.Graphic;
+        Size = GetPreferredSize(Size.Empty);
+    }
+
+    public void ApplyTheme(ThemePalette palette)
+    {
+        _palette = palette;
+        Invalidate();
+    }
+
+    public override Size GetPreferredSize(Size proposedSize)
+    {
+        int edge = LogicalToDeviceUnits(18);
+        return new Size(edge, edge);
+    }
+
+    protected override void OnDpiChangedAfterParent(EventArgs e)
+    {
+        base.OnDpiChangedAfterParent(e);
+        Size = GetPreferredSize(Size.Empty);
+    }
+
+    protected override void OnMouseEnter(EventArgs e)
+    {
+        base.OnMouseEnter(e);
+        if (!_hovered)
+        {
+            _hovered = true;
+            Invalidate();
+        }
+    }
+
+    protected override void OnMouseLeave(EventArgs e)
+    {
+        base.OnMouseLeave(e);
+        if (_hovered)
+        {
+            _hovered = false;
+            Invalidate();
+        }
+    }
+
+    protected override void OnPaintBackground(PaintEventArgs pevent)
+    {
+        Color parentBg = ThemeManager.ResolveOpaqueBackColor(this, _palette.CardSurface);
+        using var brush = new SolidBrush(parentBg);
+        pevent.Graphics.FillRectangle(brush, ClientRectangle);
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        int w = ClientSize.Width;
+        int h = ClientSize.Height;
+        if (w <= 4 || h <= 4)
+        {
+            return;
+        }
+
+        Graphics g = e.Graphics;
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+
+        float stroke = Math.Max(1.1f, LogicalToDeviceUnits(1));
+        float diameter = Math.Max(8f, Math.Min(w, h) - LogicalToDeviceUnits(3) - stroke);
+        float cx = w / 2f;
+        float cy = h / 2f;
+        float r = diameter / 2f;
+        var circleRect = new RectangleF(cx - r, cy - r, diameter, diameter);
+
+        if (_hovered)
+        {
+            using var fillBrush = new SolidBrush(_palette.ControlHoverFill);
+            g.FillEllipse(fillBrush, circleRect);
+        }
+
+        Color fg = _hovered ? _palette.Accent : _palette.TextSecondary;
+        using (var borderPen = new Pen(fg, stroke))
+        {
+            g.DrawEllipse(borderPen, circleRect);
+        }
+
+        float dotR = Math.Max(0.9f, r * 0.135f);
+        float dotY = cy - r * 0.36f;
+        using (var dotBrush = new SolidBrush(fg))
+        {
+            g.FillEllipse(dotBrush, cx - dotR, dotY - dotR, dotR * 2f, dotR * 2f);
+        }
+
+        float stemWidth = Math.Max(1.25f, r * 0.19f);
+        using var stemPen = new Pen(fg, stemWidth)
+        {
+            StartCap = LineCap.Round,
+            EndCap = LineCap.Round
+        };
+        g.DrawLine(stemPen, cx, cy - r * 0.06f, cx, cy + r * 0.44f);
+    }
+}
