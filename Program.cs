@@ -39,6 +39,16 @@ internal static class Program
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
 
+        if (args.Any(a => string.Equals(a, "--list-monitors", StringComparison.OrdinalIgnoreCase)))
+        {
+            if (!Console.IsOutputRedirected)
+            {
+                NativeMethods.AttachConsole(NativeMethods.ATTACH_PARENT_PROCESS);
+            }
+
+            return RunListMonitors();
+        }
+
         if (args.Any(a => string.Equals(a, "--self-test", StringComparison.OrdinalIgnoreCase)))
         {
             if (!Console.IsOutputRedirected)
@@ -80,6 +90,15 @@ internal static class Program
         return 0;
     }
 
+    private static int RunListMonitors()
+    {
+        AppSettings settings = AppSettings.Load();
+        List<MonitorInfo> monitors = MonitorDetector.GetMonitors();
+        TargetResolutionResult resolution = MonitorDetector.ResolveTarget(settings, monitors);
+        Console.WriteLine(MonitorDetector.FormatDiagnosticsReport(monitors, resolution));
+        return 0;
+    }
+
     private static int RunSelfTest()
     {
         try
@@ -89,13 +108,19 @@ internal static class Program
             Console.WriteLine($"Detected {monitors.Count} monitor(s):");
             foreach (MonitorInfo m in monitors)
             {
+                string minLumText = m.HdrMinLuminanceNits.HasValue
+                    ? $"{m.HdrMinLuminanceNits.Value:0.000#}"
+                    : "n/a";
                 Console.WriteLine(
                     $"  Device={m.DeviceName} | HwId={m.HardwareId} | Friendly={m.FriendlyName} | " +
-                    $"Primary={m.IsPrimary} | Bounds=({m.Bounds.Left},{m.Bounds.Top},{m.Bounds.Right},{m.Bounds.Bottom}) " +
+                    $"EdidPanel={m.EdidPanelText} | Internal={m.IsInternalPanel} | HdrMinNits={minLumText} | " +
+                    $"Confidence={m.OledConfidence} ({m.OledMatchReason}) | Primary={m.IsPrimary} | " +
+                    $"Bounds=({m.Bounds.Left},{m.Bounds.Top},{m.Bounds.Right},{m.Bounds.Bottom}) " +
                     $"[{m.Bounds.Width}x{m.Bounds.Height}] | WorkArea=({m.WorkArea.Left},{m.WorkArea.Top},{m.WorkArea.Right},{m.WorkArea.Bottom})");
             }
 
-            MonitorInfo? target = MonitorDetector.ResolveTargetMonitor(settings, monitors);
+            TargetResolutionResult resolution = MonitorDetector.ResolveTarget(settings, monitors);
+            MonitorInfo? target = resolution.Monitor;
             if (target is null)
             {
                 Console.Error.WriteLine("SELF-TEST FAIL: No target monitor resolved.");
@@ -104,6 +129,7 @@ internal static class Program
 
             Console.WriteLine(
                 $"Resolved target: {target.ShortName} ({target.DeviceName}) | HwId={target.HardwareId} | " +
+                $"Selection={resolution.SelectionKind} | Confidence={resolution.Confidence} | Reason={resolution.Reason} | " +
                 $"Bounds=({target.Bounds.Left},{target.Bounds.Top},{target.Bounds.Right},{target.Bounds.Bottom}) [{target.Bounds.Width}x{target.Bounds.Height}]");
 
             using var overlay = new OledOverlayWindow(target);
@@ -802,7 +828,18 @@ internal static class Program
                     Console.Error.WriteLine($"SELF-TEST FAIL: Unexpected DisplayedVersionText '{form.DisplayedVersionText}'.");
                     return 57;
                 }
+                if (string.IsNullOrWhiteSpace(form.DisplayedDetectionHint))
+                {
+                    Console.Error.WriteLine("SELF-TEST FAIL: Expected non-empty DisplayedDetectionHint.");
+                    return 59;
+                }
                 Console.WriteLine($"ThemeMode (System/Light/Dark) switching, version ({form.DisplayedVersionText}), and layout verified.");
+            }
+
+            int detectionExitCode = RunSyntheticMonitorDetectionSelfTests();
+            if (detectionExitCode != 0)
+            {
+                return detectionExitCode;
             }
 
             Console.WriteLine("SELF-TEST PASSED.");
@@ -813,6 +850,240 @@ internal static class Program
             Console.Error.WriteLine($"SELF-TEST EXCEPTION: {ex}");
             return 99;
         }
+    }
+
+    private static int RunSyntheticMonitorDetectionSelfTests()
+    {
+        // 1. Parse real 256-byte DEL426D EDID bytes
+        byte[] delEdid =
+        [
+            0x00, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x00, 0x10, 0xAC, 0x6D, 0x42, 0x4C, 0x43, 0x55, 0x43,
+            0x15, 0x21, 0x01, 0x04, 0xB5, 0x3C, 0x22, 0x78, 0x3A, 0xDF, 0x15, 0xAD, 0x50, 0x44, 0xAD, 0x25,
+            0x0F, 0x50, 0x54, 0xA5, 0x4B, 0x00, 0xD1, 0x00, 0xD1, 0xC0, 0xB3, 0x00, 0xA9, 0x40, 0x81, 0x80,
+            0x81, 0x00, 0x71, 0x4F, 0xE1, 0xC0, 0x4D, 0xD0, 0x00, 0xA0, 0xF0, 0x70, 0x3E, 0x80, 0x30, 0x20,
+            0x35, 0x00, 0x55, 0x50, 0x21, 0x00, 0x00, 0x1A, 0x00, 0x00, 0x00, 0xFF, 0x00, 0x35, 0x32, 0x54,
+            0x4A, 0x34, 0x50, 0x33, 0x0A, 0x20, 0x20, 0x20, 0x20, 0x20, 0x00, 0x00, 0x00, 0xFC, 0x00, 0x44,
+            0x45, 0x4C, 0x4C, 0x20, 0x55, 0x32, 0x37, 0x32, 0x33, 0x51, 0x45, 0x0A, 0x00, 0x00, 0x00, 0xFD,
+            0x00, 0x17, 0x56, 0x0F, 0x8C, 0x36, 0x01, 0x0A, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20, 0x01, 0x3D,
+            0x02, 0x03, 0x22, 0xF1, 0x4A, 0x10, 0x1F, 0x20, 0x04, 0x13, 0x12, 0x11, 0x03, 0x02, 0x01, 0x23,
+            0x09, 0x07, 0x07, 0x83, 0x01, 0x00, 0x00, 0xE3, 0x05, 0xC0, 0x00, 0xE6, 0x06, 0x05, 0x01, 0x62,
+            0x62, 0x38, 0xA3, 0x66, 0x00, 0xA0, 0xF0, 0x70, 0x1F, 0x80, 0x30, 0x20, 0x35, 0x00, 0x55, 0x50,
+            0x21, 0x00, 0x00, 0x1A, 0x56, 0x5E, 0x00, 0xA0, 0xA0, 0xA0, 0x29, 0x50, 0x30, 0x20, 0x35, 0x00,
+            0x55, 0x50, 0x21, 0x00, 0x00, 0x1A, 0x11, 0x44, 0x00, 0xA0, 0x80, 0x00, 0x1F, 0x50, 0x30, 0x20,
+            0x36, 0x00, 0x55, 0x50, 0x21, 0x00, 0x00, 0x1A, 0xBF, 0x16, 0x00, 0xA0, 0x80, 0x38, 0x13, 0x40,
+            0x30, 0x20, 0x3A, 0x00, 0x55, 0x50, 0x21, 0x00, 0x00, 0x1A, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+            0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x08
+        ];
+        EdidInfo? parsedDel = EdidParser.Parse(delEdid);
+        if (parsedDel is null ||
+            parsedDel.MonitorName != "DELL U2723QE" ||
+            parsedDel.SerialNumber != "52TJ4P3" ||
+            !parsedDel.SupportsHdr10Pq ||
+            parsedDel.MinLuminanceNits is null ||
+            parsedDel.MinLuminanceNits < 0.15 ||
+            parsedDel.MinLuminanceNits > 0.25)
+        {
+            Console.Error.WriteLine($"SELF-TEST FAIL: DEL426D EDID parse mismatch: {parsedDel}");
+            return 60;
+        }
+
+        // 2. Parse real 256-byte SDC41A0 EDID bytes
+        byte[] sdcEdid =
+        [
+            0x00, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x00, 0x4C, 0x83, 0xA0, 0x41, 0x00, 0x00, 0x00, 0x00,
+            0x00, 0x20, 0x01, 0x04, 0xB5, 0x1E, 0x13, 0x78, 0x02, 0x0C, 0xF1, 0xAE, 0x52, 0x3C, 0xB9, 0x23,
+            0x0C, 0x50, 0x54, 0x00, 0x00, 0x00, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01,
+            0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x42, 0x3C, 0x80, 0xA0, 0x70, 0xB0, 0x24, 0x40, 0x30, 0x20,
+            0x88, 0x00, 0x2E, 0xBD, 0x10, 0x00, 0x00, 0x1B, 0x42, 0x3C, 0x80, 0xA0, 0x70, 0xB0, 0x24, 0x40,
+            0x30, 0x20, 0x88, 0x00, 0x2E, 0xBD, 0x10, 0x00, 0x00, 0x1B, 0x00, 0x00, 0x00, 0x0F, 0x00, 0x00,
+            0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xFE,
+            0x00, 0x41, 0x54, 0x4E, 0x41, 0x34, 0x30, 0x43, 0x54, 0x30, 0x32, 0x2D, 0x30, 0x20, 0x01, 0xD0,
+            0x02, 0x03, 0x0F, 0x00, 0xE3, 0x05, 0x80, 0x00, 0xE6, 0x06, 0x05, 0x01, 0x74, 0x60, 0x07, 0x00,
+            0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+            0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+            0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+            0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+            0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+            0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+            0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xB7
+        ];
+        EdidInfo? parsedSdc = EdidParser.Parse(sdcEdid);
+        if (parsedSdc is null ||
+            parsedSdc.PanelText != "ATNA40CT02-0" ||
+            !parsedSdc.SupportsHdr10Pq ||
+            parsedSdc.MinLuminanceNits is null ||
+            parsedSdc.MinLuminanceNits < 0.001 ||
+            parsedSdc.MinLuminanceNits > 0.01)
+        {
+            Console.Error.WriteLine($"SELF-TEST FAIL: SDC41A0 EDID parse mismatch: {parsedSdc}");
+            return 61;
+        }
+
+        // 3. Invalid/truncated EDID returns null
+        if (EdidParser.Parse([0x00, 0xFF, 0xFF]) is not null || EdidParser.Parse(new byte[128]) is not null)
+        {
+            Console.Error.WriteLine("SELF-TEST FAIL: Expected invalid EDID bytes to return null.");
+            return 62;
+        }
+
+        // 4. Verify ExtractHardwareId endianness fix
+        string hwDel = MonitorDetector.ExtractHardwareId(string.Empty, 0xAC10, 0x426D);
+        string hwSdc = MonitorDetector.ExtractHardwareId(string.Empty, 0x834C, 0x41A0);
+        if (hwDel != "DEL426D" || hwSdc != "SDC41A0")
+        {
+            Console.Error.WriteLine($"SELF-TEST FAIL: ExtractHardwareId mismatch: DEL={hwDel}, SDC={hwSdc}");
+            return 63;
+        }
+
+        var bounds = new NativeMethods.RECT { Left = 0, Top = 0, Right = 1920, Bottom = 1080 };
+        MonitorInfo MakeMonitor(
+            int index,
+            string hwId,
+            string friendly,
+            bool isPrimary,
+            string panelText = "",
+            string serial = "",
+            string devicePath = "",
+            uint outputTech = NativeMethods.DISPLAYCONFIG_OUTPUT_TECHNOLOGY_DISPLAYPORT_EXTERNAL,
+            bool hdrPq = false,
+            double? minNits = null) => new()
+            {
+                HMonitor = new IntPtr(index),
+                DeviceName = $@"\\.\DISPLAY{index}",
+                HardwareId = hwId,
+                FriendlyName = friendly,
+                DevicePath = string.IsNullOrEmpty(devicePath)
+                    ? $@"\\?\DISPLAY#{hwId}#4&test&0&UID{index}#{{e6f07b5f-ee97-4a90-b076-33f57bf4eaa7}}"
+                    : devicePath,
+                EdidPanelText = panelText,
+                EdidSerial = serial,
+                OutputTechnology = outputTech,
+                SupportsHdr10Pq = hdrPq,
+                HdrMinLuminanceNits = minNits,
+                Bounds = bounds,
+                WorkArea = bounds,
+                IsPrimary = isPrimary
+            };
+
+        var delFromEdid = MakeMonitor(1, "DEL426D", parsedDel.MonitorName, isPrimary: true, serial: parsedDel.SerialNumber, hdrPq: parsedDel.SupportsHdr10Pq, minNits: parsedDel.MinLuminanceNits);
+        var sdcFromEdid = MakeMonitor(2, "SDC41A0", "", isPrimary: false, panelText: parsedSdc.PanelText, outputTech: NativeMethods.DISPLAYCONFIG_OUTPUT_TECHNOLOGY_INTERNAL, hdrPq: parsedSdc.SupportsHdr10Pq, minNits: parsedSdc.MinLuminanceNits);
+        if (MonitorDetector.EvaluateOledCandidate(delFromEdid).Confidence != OledDetectionConfidence.None ||
+            MonitorDetector.EvaluateOledCandidate(sdcFromEdid).Confidence != OledDetectionConfidence.High)
+        {
+            Console.Error.WriteLine("SELF-TEST FAIL: EDID-derived OLED scoring mismatch for DEL426D/SDC41A0.");
+            return 64;
+        }
+
+        var autoSettings = AppSettings.CreateDefaults();
+
+        // 5a. Primary OLED (AW3423DWF) + Secondary IPS (DELL U2723QE) -> picks Primary OLED
+        var awPrimary = MakeMonitor(1, "DELA1E1", "AW3423DWF", isPrimary: true);
+        var ipsSecondary = MakeMonitor(2, "DEL426D", "DELL U2723QE", isPrimary: false);
+        var res5a = MonitorDetector.ResolveTarget(autoSettings, [ipsSecondary, awPrimary]);
+        if (res5a.Monitor?.HardwareId != "DELA1E1" || res5a.SelectionKind != TargetSelectionKind.AutoDetected || res5a.Confidence != OledDetectionConfidence.High)
+        {
+            Console.Error.WriteLine($"SELF-TEST FAIL: Expected Primary AW3423DWF to win over Secondary IPS, got {res5a}.");
+            return 65;
+        }
+
+        // 5b. Primary IPS + Secondary LG OLED TV (LG TV SSCR2) -> picks LG TV
+        var lgTv = MakeMonitor(2, "GSM7707", "LG TV SSCR2", isPrimary: false, outputTech: NativeMethods.DISPLAYCONFIG_OUTPUT_TECHNOLOGY_HDMI);
+        var res5b = MonitorDetector.ResolveTarget(autoSettings, [delFromEdid, lgTv]);
+        if (res5b.Monitor?.HardwareId != "GSM7707" || res5b.SelectionKind != TargetSelectionKind.AutoDetected || res5b.Confidence != OledDetectionConfidence.High)
+        {
+            Console.Error.WriteLine($"SELF-TEST FAIL: Expected LG TV SSCR2 to be detected as High confidence, got {res5b}.");
+            return 66;
+        }
+
+        // 5c. Unlisted OLED detected via HDR true-black luminance heuristic
+        var unlistedOled = MakeMonitor(2, "UNK1234", "GENERIC 4K", isPrimary: false, hdrPq: true, minNits: 0.003);
+        var res5c = MonitorDetector.ResolveTarget(autoSettings, [delFromEdid, unlistedOled]);
+        if (res5c.Monitor?.HardwareId != "UNK1234" || res5c.SelectionKind != TargetSelectionKind.AutoDetected || res5c.Confidence != OledDetectionConfidence.Medium)
+        {
+            Console.Error.WriteLine($"SELF-TEST FAIL: Expected unlisted HDR true-black monitor to win with Medium confidence, got {res5c}.");
+            return 67;
+        }
+
+        // 5d. Dual OLEDs -> picks Secondary OLED and marks IsAmbiguous = true
+        var pgPrimary = MakeMonitor(1, "AUS32A1", "PG32UCDM", isPrimary: true);
+        var awSecondary = MakeMonitor(2, "DELA1E1", "AW3423DWF", isPrimary: false);
+        var res5d = MonitorDetector.ResolveTarget(autoSettings, [pgPrimary, awSecondary]);
+        if (res5d.Monitor?.HardwareId != "DELA1E1" || !res5d.IsAmbiguous)
+        {
+            Console.Error.WriteLine($"SELF-TEST FAIL: Expected Secondary OLED with IsAmbiguous=true for dual OLEDs, got {res5d}.");
+            return 68;
+        }
+
+        // 5e. Dual LCDs -> picks Secondary with AutoFallback and None confidence
+        var lcdPrimary = MakeMonitor(1, "DEL426D", "DELL U2723QE", isPrimary: true, hdrPq: true, minNits: 0.20);
+        var lcdSecondary = MakeMonitor(2, "LEN61A0", "LEN P27u-20", isPrimary: false, hdrPq: false);
+        var res5e = MonitorDetector.ResolveTarget(autoSettings, [lcdPrimary, lcdSecondary]);
+        if (res5e.Monitor?.HardwareId != "LEN61A0" || res5e.SelectionKind != TargetSelectionKind.AutoFallback || res5e.Confidence != OledDetectionConfidence.None)
+        {
+            Console.Error.WriteLine($"SELF-TEST FAIL: Expected Secondary LCD fallback with None confidence, got {res5e}.");
+            return 69;
+        }
+
+        // 5f. Identical dual monitors: DevicePath + Serial survives port swap
+        var dup1 = MakeMonitor(1, "DEL426D", "DELL U2723QE", isPrimary: true, serial: "SER1", devicePath: @"\\?\DISPLAY#DEL426D#4&portA&0&UID1#{guid}");
+        var dup2 = MakeMonitor(2, "DEL426D", "DELL U2723QE", isPrimary: false, serial: "SER2", devicePath: @"\\?\DISPLAY#DEL426D#4&portB&0&UID2#{guid}");
+        var pinnedDup2 = new AppSettings { PreferredMonitorId = dup2.SelectionId, PreferredMonitorSerial = dup2.EdidSerial };
+        if (MonitorDetector.ResolveTarget(pinnedDup2, [dup1, dup2]).Monitor?.EdidSerial != "SER2")
+        {
+            Console.Error.WriteLine("SELF-TEST FAIL: Identical dual monitors failed DevicePath match for #2.");
+            return 70;
+        }
+
+        var dup2NewPort = MakeMonitor(2, "DEL426D", "DELL U2723QE", isPrimary: false, serial: "SER2", devicePath: @"\\?\DISPLAY#DEL426D#5&dockC&0&UID9#{guid}");
+        if (MonitorDetector.ResolveTarget(pinnedDup2, [dup1, dup2NewPort]).Monitor?.EdidSerial != "SER2")
+        {
+            Console.Error.WriteLine("SELF-TEST FAIL: Identical dual monitors failed HardwareId+Serial match after port swap.");
+            return 71;
+        }
+
+        // 5g. Legacy PreferredMonitorId = "SDC41A0" (null serial) resolves SDC41A0
+        var legacyPinned = new AppSettings { PreferredMonitorId = "SDC41A0", PreferredMonitorSerial = null };
+        var res5g = MonitorDetector.ResolveTarget(legacyPinned, [delFromEdid, sdcFromEdid]);
+        if (res5g.Monitor?.HardwareId != "SDC41A0" || res5g.SelectionKind != TargetSelectionKind.ManualMatch)
+        {
+            Console.Error.WriteLine($"SELF-TEST FAIL: Legacy PreferredMonitorId='SDC41A0' failed to match, got {res5g}.");
+            return 72;
+        }
+
+        // 5h. Pinned monitor disconnected -> Monitor == null and ManualDisconnected
+        var res5h = MonitorDetector.ResolveTarget(pinnedDup2, [delFromEdid, sdcFromEdid]);
+        if (res5h.Monitor is not null || res5h.SelectionKind != TargetSelectionKind.ManualDisconnected)
+        {
+            Console.Error.WriteLine($"SELF-TEST FAIL: Expected ManualDisconnected with null Monitor, got {res5h}.");
+            return 73;
+        }
+
+        // 6. AppSettings PreferredMonitorSerial JSON round-trip & Clamp("AUTO")
+        var settingsRoundTrip = new AppSettings
+        {
+            PreferredMonitorId = dup2.SelectionId,
+            PreferredMonitorSerial = "SER2"
+        };
+        string json = System.Text.Json.JsonSerializer.Serialize(settingsRoundTrip);
+        var loadedRoundTrip = System.Text.Json.JsonSerializer.Deserialize<AppSettings>(json);
+        if (loadedRoundTrip is null ||
+            loadedRoundTrip.PreferredMonitorId != dup2.SelectionId ||
+            loadedRoundTrip.PreferredMonitorSerial != "SER2")
+        {
+            Console.Error.WriteLine("SELF-TEST FAIL: AppSettings PreferredMonitorSerial JSON round-trip failed.");
+            return 74;
+        }
+
+        loadedRoundTrip.PreferredMonitorId = "AUTO";
+        loadedRoundTrip.Clamp();
+        if (loadedRoundTrip.PreferredMonitorId is not null || loadedRoundTrip.PreferredMonitorSerial is not null)
+        {
+            Console.Error.WriteLine("SELF-TEST FAIL: Clamp('AUTO') did not clear PreferredMonitorSerial.");
+            return 75;
+        }
+
+        Console.WriteLine("EDID parser, OLED scoring matrix, identical-monitor serial matching, and diagnostics verified.");
+        return 0;
     }
 
     private static IEnumerable<Control> EnumerateDescendants(Control root)

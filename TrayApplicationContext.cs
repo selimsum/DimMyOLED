@@ -918,7 +918,11 @@ internal sealed class TrayApplicationContext : ApplicationContext
     private void UpdateStatusDisplay()
     {
         MonitorInfo? target = _controller.TargetMonitor;
-        string targetName = target is null ? "No Display" : target.ShortName;
+        string targetName = target is not null
+            ? target.ShortName
+            : (_controller.TargetResolution.SelectionKind == TargetSelectionKind.ManualDisconnected
+                ? "Saved Display"
+                : "No Display");
         string stateText = _controller.GetStateSummary();
 
         string fullStatus = $"{targetName}: {stateText}";

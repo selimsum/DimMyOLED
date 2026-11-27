@@ -63,9 +63,16 @@ internal static unsafe class NativeMethods
     public const int DWMWCP_ROUNDSMALL = 3;
 
     // DisplayConfig constants
+    public const int ERROR_INSUFFICIENT_BUFFER = 122;
     public const uint QDC_ONLY_ACTIVE_PATHS = 0x00000002;
     public const int DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME = 1;
     public const int DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_NAME = 2;
+    public const uint DISPLAYCONFIG_OUTPUT_TECHNOLOGY_HDMI = 5;
+    public const uint DISPLAYCONFIG_OUTPUT_TECHNOLOGY_LVDS = 6;
+    public const uint DISPLAYCONFIG_OUTPUT_TECHNOLOGY_DISPLAYPORT_EXTERNAL = 10;
+    public const uint DISPLAYCONFIG_OUTPUT_TECHNOLOGY_DISPLAYPORT_EMBEDDED = 11;
+    public const uint DISPLAYCONFIG_OUTPUT_TECHNOLOGY_UDI_EMBEDDED = 13;
+    public const uint DISPLAYCONFIG_OUTPUT_TECHNOLOGY_INTERNAL = 0x80000000;
 
     // WinEventHook constants
     public const uint EVENT_SYSTEM_FOREGROUND = 0x0003;

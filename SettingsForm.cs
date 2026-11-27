@@ -6,7 +6,7 @@ namespace DimMyOLED;
 internal sealed class SettingsForm : Form
 {
     private readonly DimmingController _controller;
-    private readonly List<string?> _monitorValues = [];
+    private readonly List<(string? Id, string? Serial)> _monitorValues = [];
     private readonly List<Label> _primaryLabels = [];
     private readonly List<Label> _secondaryLabels = [];
     private readonly List<Label> _accentLabels = [];
@@ -36,6 +36,9 @@ internal sealed class SettingsForm : Form
 
     private FluentComboBox _monitorCombo = null!;
     private TableLayoutPanel _monitorRow = null!;
+    private TableLayoutPanel _monitorHintRow = null!;
+    private Label _monitorDetectionHintLabel = null!;
+    private FluentButton _copyDisplayInfoBtn = null!;
     private FluentButton _identifyBtn = null!;
     private FluentButton _refreshMonitorsBtn = null!;
 
@@ -100,6 +103,7 @@ internal sealed class SettingsForm : Form
     internal bool IsBlackoutDetailsVisible => _blackoutDetailsExpanded;
     internal bool DisplayedSkipBlackoutWhenWindowOpen => _skipBlackoutWhenWindowOpenCheck.Checked;
     internal string DisplayedVersionText => _versionLabel.Text;
+    internal string DisplayedDetectionHint => _monitorDetectionHintLabel.Text;
 
     public SettingsForm(DimmingController controller)
     {
@@ -153,7 +157,7 @@ internal sealed class SettingsForm : Form
         CancelButton = _closeBtn;
         ResumeLayout(performLayout: true);
 
-        PopulateMonitors(_controller.Settings.PreferredMonitorId);
+        PopulateMonitors(_controller.Settings.PreferredMonitorId, _controller.Settings.PreferredMonitorSerial);
         LoadFromSettings(_controller.Settings);
         ApplyTheme(_palette);
         FitHeightToContent();
@@ -232,10 +236,10 @@ internal sealed class SettingsForm : Form
     private Control BuildHeroCard()
     {
         var heroCard = CreateCardPanel();
-        var layout = CreateCardTable(columnCount: 2, rowCount: 6, DockStyle.Top);
+        var layout = CreateCardTable(columnCount: 2, rowCount: 7, DockStyle.Top);
         layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         layout.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-        for (int i = 0; i < 6; i++)
+        for (int i = 0; i < 7; i++)
         {
             layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         }
@@ -340,7 +344,14 @@ internal sealed class SettingsForm : Form
             AccessibleDescription = "Select which monitor DimMyOLED protects"
         };
         _themedControls.Add(_monitorCombo);
-        _monitorCombo.SelectedIndexChanged += (_, _) => ApplyChanges(deferDiskSave: false);
+        _monitorCombo.SelectedIndexChanged += (_, _) =>
+        {
+            ApplyChanges(deferDiskSave: false);
+            if (!_suppressApply)
+            {
+                FitHeightToContent();
+            }
+        };
         _toolTip.SetToolTip(_monitorCombo, "Choose which connected display gets dimmed when inactive.");
 
         _identifyBtn = CreateActionButton("&Identify", isAccent: false);
@@ -363,9 +374,10 @@ internal sealed class SettingsForm : Form
         _refreshMonitorsBtn.Click += (_, _) =>
         {
             _controller.RefreshMonitors();
-            PopulateMonitors(_controller.Settings.PreferredMonitorId);
+            PopulateMonitors(_controller.Settings.PreferredMonitorId, _controller.Settings.PreferredMonitorSerial);
             LoadFromSettings(_controller.Settings);
             UpdateStatusBanner();
+            FitHeightToContent();
             ShowFeedback("Display list refreshed", isPositive: true);
         };
         _toolTip.SetToolTip(_refreshMonitorsBtn, "Re-scan connected monitors after docking or plugging in a display.");
@@ -373,6 +385,42 @@ internal sealed class SettingsForm : Form
         monitorRow.Controls.Add(_monitorCombo, 0, 0);
         monitorRow.Controls.Add(_identifyBtn, 1, 0);
         monitorRow.Controls.Add(_refreshMonitorsBtn, 2, 0);
+
+        _monitorHintRow = CreateCardTable(columnCount: 2, rowCount: 1, DockStyle.Top);
+        _monitorHintRow.Margin = new Padding(0, 4, 0, 0);
+        _monitorHintRow.Padding = new Padding(0);
+        _monitorHintRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        _monitorHintRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        _monitorHintRow.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+
+        _monitorDetectionHintLabel = CreateSecondaryLabel(string.Empty, _smallFont, useMnemonic: false);
+        _monitorDetectionHintLabel.Anchor = AnchorStyles.Left;
+        _monitorDetectionHintLabel.Margin = new Padding(0, 2, 8, 0);
+
+        _copyDisplayInfoBtn = CreateActionButton("Copy &Info", isAccent: false);
+        _copyDisplayInfoBtn.Anchor = AnchorStyles.Right;
+        _copyDisplayInfoBtn.Margin = new Padding(0);
+        _copyDisplayInfoBtn.AccessibleName = "Copy display diagnostics";
+        _copyDisplayInfoBtn.AccessibleDescription = "Copies monitor detection and EDID summary to the clipboard";
+        _copyDisplayInfoBtn.Click += (_, _) =>
+        {
+            try
+            {
+                string report = MonitorDetector.FormatDiagnosticsReport(
+                    _controller.Monitors,
+                    _controller.TargetResolution);
+                Clipboard.SetText(report);
+                ShowFeedback("Display info copied", isPositive: true);
+            }
+            catch
+            {
+                ShowFeedback("Could not access clipboard", isPositive: false);
+            }
+        };
+        _toolTip.SetToolTip(_copyDisplayInfoBtn, "Copy display detection details to clipboard (without serial numbers).");
+
+        _monitorHintRow.Controls.Add(_monitorDetectionHintLabel, 0, 0);
+        _monitorHintRow.Controls.Add(_copyDisplayInfoBtn, 1, 0);
 
         layout.Controls.Add(titleGroup, 0, 0);
         layout.Controls.Add(rightHeaderTable, 1, 0);
@@ -386,6 +434,8 @@ internal sealed class SettingsForm : Form
         layout.SetColumnSpan(monitorHeader, 2);
         layout.Controls.Add(monitorRow, 0, 5);
         layout.SetColumnSpan(monitorRow, 2);
+        layout.Controls.Add(_monitorHintRow, 0, 6);
+        layout.SetColumnSpan(_monitorHintRow, 2);
 
         heroCard.Controls.Add(layout);
         return heroCard;
@@ -908,7 +958,7 @@ internal sealed class SettingsForm : Form
         {
             AppSettings defaults = AppSettings.CreateDefaults();
             _controller.UpdateSettings(defaults, out string? errorMessage, persist: true, deferDiskSave: false);
-            PopulateMonitors(_controller.Settings.PreferredMonitorId);
+            PopulateMonitors(_controller.Settings.PreferredMonitorId, _controller.Settings.PreferredMonitorSerial);
             LoadFromSettings(_controller.Settings);
             ApplyTheme(ThemeManager.GetPalette(_controller.Settings.ThemeMode));
             if (!string.IsNullOrWhiteSpace(errorMessage))
@@ -1126,7 +1176,7 @@ internal sealed class SettingsForm : Form
     private static string FormatSecondsAccessible(double seconds) =>
         string.Create(CultureInfo.InvariantCulture, $"{seconds:0.0} seconds");
 
-    private void PopulateMonitors(string? preferredMonitorId = null)
+    private void PopulateMonitors(string? preferredMonitorId = null, string? preferredMonitorSerial = null)
     {
         _suppressApply = true;
         try
@@ -1134,31 +1184,39 @@ internal sealed class SettingsForm : Form
             _monitorCombo.Items.Clear();
             _monitorValues.Clear();
 
-            _monitorCombo.Items.Add("Auto-detect OLED / Secondary display");
-            _monitorValues.Add(null);
+            _monitorCombo.Items.Add("Auto-detect OLED display");
+            _monitorValues.Add((null, null));
+
+            var labelCounts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+            foreach (MonitorInfo m in _controller.Monitors)
+            {
+                string key = $"{m.ShortName}|{m.HardwareId}";
+                labelCounts[key] = labelCounts.GetValueOrDefault(key) + 1;
+            }
 
             foreach (MonitorInfo m in _controller.Monitors)
             {
-                _monitorCombo.Items.Add(m.DisplayLabel);
-                _monitorValues.Add(!string.IsNullOrWhiteSpace(m.HardwareId) ? m.HardwareId : m.DeviceName);
+                string key = $"{m.ShortName}|{m.HardwareId}";
+                string label = labelCounts[key] > 1
+                    ? $"{m.DisplayLabel} · {m.ShortDeviceLabel}"
+                    : m.DisplayLabel;
+                _monitorCombo.Items.Add(label);
+                string? serial = string.IsNullOrWhiteSpace(m.EdidSerial) ? null : m.EdidSerial;
+                _monitorValues.Add((m.SelectionId, serial));
             }
 
             if (!string.IsNullOrWhiteSpace(preferredMonitorId))
             {
-                bool found = false;
-                for (int i = 1; i < _monitorValues.Count; i++)
-                {
-                    if (string.Equals(_monitorValues[i], preferredMonitorId, StringComparison.OrdinalIgnoreCase))
-                    {
-                        found = true;
-                        break;
-                    }
-                }
+                int matchIdx = MonitorDetector.FindMatchingMonitorIndex(
+                    preferredMonitorId,
+                    preferredMonitorSerial,
+                    _controller.Monitors);
 
-                if (!found)
+                if (matchIdx < 0)
                 {
-                    _monitorCombo.Items.Add($"Saved display [{preferredMonitorId}] (Disconnected)");
-                    _monitorValues.Add(preferredMonitorId);
+                    string tag = MonitorDetector.ExtractDisplayIdTag(preferredMonitorId);
+                    _monitorCombo.Items.Add($"Saved display [{tag}] (Disconnected)");
+                    _monitorValues.Add((preferredMonitorId, preferredMonitorSerial));
                 }
             }
         }
@@ -1215,13 +1273,17 @@ internal sealed class SettingsForm : Form
             int selectedIdx = 0;
             if (!string.IsNullOrWhiteSpace(s.PreferredMonitorId))
             {
-                for (int i = 1; i < _monitorValues.Count; i++)
+                int matchIdx = MonitorDetector.FindMatchingMonitorIndex(
+                    s.PreferredMonitorId,
+                    s.PreferredMonitorSerial,
+                    _controller.Monitors);
+                if (matchIdx >= 0)
                 {
-                    if (string.Equals(_monitorValues[i], s.PreferredMonitorId, StringComparison.OrdinalIgnoreCase))
-                    {
-                        selectedIdx = i;
-                        break;
-                    }
+                    selectedIdx = matchIdx + 1;
+                }
+                else if (_monitorValues.Count > _controller.Monitors.Count + 1)
+                {
+                    selectedIdx = _monitorValues.Count - 1;
                 }
             }
             _monitorCombo.SelectedIndex = selectedIdx;
@@ -1230,6 +1292,7 @@ internal sealed class SettingsForm : Form
             UpdateProgressiveHintText();
             UpdateBlackoutControlsEnabled();
             UpdatePreviewButtons();
+            UpdateDetectionHint();
         }
         finally
         {
@@ -1310,7 +1373,7 @@ internal sealed class SettingsForm : Form
         _blackoutTimeoutLabel.Visible = enabled;
         _blackoutTimeoutNumeric.Visible = enabled;
         _previewBlackoutBtn.Visible = enabled;
-        _previewBlackoutBtn.Enabled = enabled;
+        _previewBlackoutBtn.Enabled = enabled && _controller.TargetMonitor is not null;
 
         _blackoutOpacityTrack.Enabled = enabled;
         _blackoutTimeoutNumeric.Enabled = enabled;
@@ -1354,9 +1417,17 @@ internal sealed class SettingsForm : Form
 
         var next = _controller.Settings.Clone();
         next.Enabled = _enabledCheck.Checked;
-        next.PreferredMonitorId = _monitorCombo.SelectedIndex >= 0 && _monitorCombo.SelectedIndex < _monitorValues.Count
-            ? _monitorValues[_monitorCombo.SelectedIndex]
-            : null;
+        if (_monitorCombo.SelectedIndex >= 0 && _monitorCombo.SelectedIndex < _monitorValues.Count)
+        {
+            (string? id, string? serial) = _monitorValues[_monitorCombo.SelectedIndex];
+            next.PreferredMonitorId = id;
+            next.PreferredMonitorSerial = serial;
+        }
+        else
+        {
+            next.PreferredMonitorId = null;
+            next.PreferredMonitorSerial = null;
+        }
         next.DimmingMode = DisplayedDimmingMode;
         next.NormalDimPercent = _normalDimTrack.Value;
         next.LingerDelaySeconds = _lingerTrack.Value / 10.0;
@@ -1425,7 +1496,7 @@ internal sealed class SettingsForm : Form
 
             bool blackoutWasVisible = _blackoutDetailsExpanded;
             bool wasProgressive = _isProgressiveModeSelected;
-            PopulateMonitors(_controller.Settings.PreferredMonitorId);
+            PopulateMonitors(_controller.Settings.PreferredMonitorId, _controller.Settings.PreferredMonitorSerial);
             LoadFromSettings(_controller.Settings);
 
             ThemePalette targetPalette = ThemeManager.GetPalette(_controller.Settings.ThemeMode);
@@ -1454,12 +1525,45 @@ internal sealed class SettingsForm : Form
         }
     }
 
+    private void UpdateDetectionHint()
+    {
+        TargetResolutionResult res = _controller.TargetResolution;
+        string text = res.SelectionKind switch
+        {
+            TargetSelectionKind.ManualDisconnected =>
+                "Saved display is disconnected — dimming paused until reconnected.",
+            TargetSelectionKind.ManualMatch =>
+                res.Confidence >= OledDetectionConfidence.Medium
+                    ? $"Pinned display · {res.Reason}"
+                    : "Pinned display active.",
+            TargetSelectionKind.AutoDetected when res.IsAmbiguous =>
+                $"Multiple OLED displays found ({res.Reason}) — pick one or click Identify.",
+            TargetSelectionKind.AutoDetected =>
+                $"Auto-detected: {res.Reason}",
+            TargetSelectionKind.AutoFallback =>
+                "No OLED signature found — select your OLED or click Identify to verify.",
+            _ => "No active displays detected."
+        };
+
+        if (!string.Equals(_monitorDetectionHintLabel.Text, text, StringComparison.Ordinal))
+        {
+            _monitorDetectionHintLabel.Text = text;
+        }
+    }
+
     private void UpdateStatusBanner()
     {
         MonitorInfo? target = _controller.TargetMonitor;
-        string targetDesc = target is null
-            ? "No monitor detected"
-            : $"{target.ShortName} ({target.Bounds.Width}×{target.Bounds.Height})";
+        bool hasTarget = target is not null;
+        _identifyBtn.Enabled = hasTarget;
+        _previewDimBtn.Enabled = hasTarget;
+        _previewBlackoutBtn.Enabled = hasTarget && _blackoutCheck.Checked;
+
+        string targetDesc = target is not null
+            ? $"{target.ShortName} ({target.Bounds.Width}×{target.Bounds.Height})"
+            : (_controller.TargetResolution.SelectionKind == TargetSelectionKind.ManualDisconnected
+                ? "Saved display disconnected"
+                : "No monitor detected");
 
         bool isTimedPaused = _controller.IsTimedPauseActive;
         if (_resumePauseBtn.Visible != isTimedPaused)
@@ -1474,6 +1578,8 @@ internal sealed class SettingsForm : Form
             DimmingState.Disabled => "Automatic dimming paused",
             DimmingState.ActiveBright when _controller.WakeReason == ActiveWakeReason.SingleMonitorStandby =>
                 "Single-monitor standby",
+            DimmingState.ActiveBright when _controller.WakeReason == ActiveWakeReason.TargetDisconnected =>
+                "Selected display disconnected",
             DimmingState.ActiveBright when _controller.WakeReason == ActiveWakeReason.FullscreenApp =>
                 "Fullscreen app active",
             DimmingState.ActiveBright when _controller.WakeReason == ActiveWakeReason.KeyboardFocus =>
@@ -1515,7 +1621,7 @@ internal sealed class SettingsForm : Form
                 "PAUSED",
                 _palette.PillPausedFg,
                 _palette.PillPausedBg),
-            DimmingState.ActiveBright when _controller.WakeReason == ActiveWakeReason.SingleMonitorStandby => (
+            DimmingState.ActiveBright when _controller.WakeReason is ActiveWakeReason.SingleMonitorStandby or ActiveWakeReason.TargetDisconnected => (
                 "STANDBY",
                 _palette.PillStandbyFg,
                 _palette.PillStandbyBg),
@@ -1551,6 +1657,7 @@ internal sealed class SettingsForm : Form
         };
 
         _stateBadge.SetState(badgeText, fg, bg);
+        UpdateDetectionHint();
     }
 
     private void ShowFeedback(string message, bool isPositive)
@@ -1607,6 +1714,8 @@ internal sealed class SettingsForm : Form
         UpdateScaledMetrics();
 
         int innerCardWidth = Math.Max(LogicalToDeviceUnits(220), ClientSize.Width - _root.Padding.Horizontal - LogicalToDeviceUnits(28));
+        int copyBtnWidth = _copyDisplayInfoBtn.GetPreferredSize(Size.Empty).Width;
+        _monitorDetectionHintLabel.MaximumSize = new Size(Math.Max(LogicalToDeviceUnits(140), innerCardWidth - copyBtnWidth - LogicalToDeviceUnits(12)), 0);
         _blackoutHintLabel.MaximumSize = new Size(innerCardWidth, 0);
         _progressiveHintLabel.MaximumSize = new Size(innerCardWidth, 0);
         _inlineErrorLabel.MaximumSize = new Size(innerCardWidth, 0);
@@ -1622,6 +1731,7 @@ internal sealed class SettingsForm : Form
         if (targetWidth != ClientSize.Width)
         {
             innerCardWidth = Math.Max(LogicalToDeviceUnits(220), targetWidth - _root.Padding.Horizontal - LogicalToDeviceUnits(28));
+            _monitorDetectionHintLabel.MaximumSize = new Size(Math.Max(LogicalToDeviceUnits(140), innerCardWidth - copyBtnWidth - LogicalToDeviceUnits(12)), 0);
             _blackoutHintLabel.MaximumSize = new Size(innerCardWidth, 0);
             _progressiveHintLabel.MaximumSize = new Size(innerCardWidth, 0);
             _inlineErrorLabel.MaximumSize = new Size(innerCardWidth, 0);

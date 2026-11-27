@@ -36,6 +36,7 @@ internal sealed class AppSettings
 
     public bool Enabled { get; set; } = true;
     public string? PreferredMonitorId { get; set; } = null;
+    public string? PreferredMonitorSerial { get; set; } = null;
     public DimmingMode DimmingMode { get; set; } = DimmingMode.TwoStage;
     public int NormalDimPercent { get; set; } = 70;
     public double LingerDelaySeconds { get; set; } = 1.5;
@@ -56,6 +57,13 @@ internal sealed class AppSettings
             string.Equals(PreferredMonitorId, "AUTO", StringComparison.OrdinalIgnoreCase))
         {
             PreferredMonitorId = null;
+            PreferredMonitorSerial = null;
+        }
+        else
+        {
+            PreferredMonitorSerial = string.IsNullOrWhiteSpace(PreferredMonitorSerial)
+                ? null
+                : PreferredMonitorSerial.Trim();
         }
 
         if (!Enum.IsDefined(DimmingMode))

@@ -32,7 +32,7 @@ DimMyOLED draws a click-through, non-activating black overlay window over the ta
 
 ## Known limitations
 
-- **Monitor auto-detection is tuned for my panel.** By default it looks for a Samsung Display panel (hardware ID `SDC41A0`, then any `SDC`). If you have a different monitor, pick it manually in Settings.
+- **Monitor auto-detection uses EDID and panel heuristics.** It checks display names, panel part numbers (`ATNA*`), known OLED monitor/TV model signatures, and CTA-861 HDR true-black luminance metadata. If an unrecognized panel isn't detected automatically, pick it manually in Settings (or run `DimMyOLED --list-monitors` / click **Copy Info** in Settings to inspect its EDID details).
 - Windows only (.NET 8, Windows Forms, Win32 APIs).
 - A software overlay does not change the panel's real brightness. It only blacks out pixels, which is what matters for OLED burn-in. It does not protect against burn-in from content you are actively viewing.
 - No installer, no auto-update.

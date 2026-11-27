@@ -20,6 +20,7 @@ internal enum ActiveWakeReason
     Paused,
     TimedPause,
     SingleMonitorStandby,
+    TargetDisconnected,
     CursorOnTarget,
     KeyboardFocus,
     FullscreenApp,
@@ -73,6 +74,11 @@ internal sealed class DimmingController : IDisposable
 
     private AppSettings _settings;
     private List<MonitorInfo> _monitors = [];
+    private TargetResolutionResult _targetResolution = new(
+        null,
+        TargetSelectionKind.NoMonitors,
+        OledDetectionConfidence.None,
+        "Initializing...");
     private MonitorInfo? _targetMonitor;
     private OledOverlayWindow? _overlay;
     private MonitorIdentifyForm? _identifyForm;
@@ -111,6 +117,7 @@ internal sealed class DimmingController : IDisposable
     public ActiveWakeReason WakeReason => _wakeReason;
     public int CurrentDimPercent => (int)Math.Round(_currentAlpha / 255.0 * 100.0);
     public MonitorInfo? TargetMonitor => _targetMonitor;
+    public TargetResolutionResult TargetResolution => _targetResolution;
     public IReadOnlyList<MonitorInfo> Monitors => _monitors;
     public AppSettings Settings => _settings;
     public bool IsSingleMonitorMode => _monitors.Count <= 1;
@@ -138,6 +145,7 @@ internal sealed class DimmingController : IDisposable
         DimmingState.ActiveBright => _wakeReason switch
         {
             ActiveWakeReason.SingleMonitorStandby => "Standby — Single monitor",
+            ActiveWakeReason.TargetDisconnected => "Standby — Display disconnected",
             ActiveWakeReason.FullscreenApp => "Bright — Fullscreen app",
             ActiveWakeReason.KeyboardFocus => "Bright — Keyboard focus",
             ActiveWakeReason.CursorOnTarget => "Bright — Cursor on screen",
@@ -214,7 +222,11 @@ internal sealed class DimmingController : IDisposable
         bool monitorPreferenceChanged = !string.Equals(
             _settings.PreferredMonitorId,
             next.PreferredMonitorId,
-            StringComparison.OrdinalIgnoreCase);
+            StringComparison.OrdinalIgnoreCase) ||
+            !string.Equals(
+                _settings.PreferredMonitorSerial,
+                next.PreferredMonitorSerial,
+                StringComparison.OrdinalIgnoreCase);
         bool dimmingModeChanged = _settings.DimmingMode != next.DimmingMode;
         bool taskbarCutoutChanged = _settings.TaskbarCutoutEnabled != next.TaskbarCutoutEnabled;
         bool startWithWindowsChanged = _settings.StartWithWindows != next.StartWithWindows;
@@ -391,7 +403,8 @@ internal sealed class DimmingController : IDisposable
     public void RefreshMonitors()
     {
         _monitors = MonitorDetector.GetMonitors();
-        MonitorInfo? nextTarget = MonitorDetector.ResolveTargetMonitor(_settings, _monitors);
+        _targetResolution = MonitorDetector.ResolveTarget(_settings, _monitors);
+        MonitorInfo? nextTarget = _targetResolution.Monitor;
 
         if (nextTarget is null)
         {
@@ -400,6 +413,15 @@ internal sealed class DimmingController : IDisposable
             _targetMonitor = null;
             _currentAlpha = 0;
             _fadeTargetAlpha = 0;
+            _fadeStartAlpha = 0;
+            _state = (!_settings.Enabled || IsTimedPauseActive) ? DimmingState.Disabled : DimmingState.ActiveBright;
+            _wakeReason = !_settings.Enabled
+                ? ActiveWakeReason.Paused
+                : (IsTimedPauseActive
+                    ? ActiveWakeReason.TimedPause
+                    : (_targetResolution.SelectionKind == TargetSelectionKind.ManualDisconnected
+                        ? ActiveWakeReason.TargetDisconnected
+                        : ActiveWakeReason.None));
             StatusChanged?.Invoke();
             return;
         }
@@ -513,6 +535,53 @@ internal sealed class DimmingController : IDisposable
     {
         if (_targetMonitor is null || _overlay is null)
         {
+            DimmingState prevState = _state;
+            ActiveWakeReason prevReason = _wakeReason;
+            bool disconnectedPauseExpired = false;
+            bool disconnectedPauseMinuteChanged = false;
+
+            if (_pausedUntilUtc is DateTime pausedUntilEmpty)
+            {
+                TimeSpan remaining = pausedUntilEmpty - nowUtc;
+                if (remaining <= TimeSpan.Zero)
+                {
+                    _pausedUntilUtc = null;
+                    _lastReportedPauseMinutes = -1;
+                    disconnectedPauseExpired = true;
+                }
+                else
+                {
+                    int remainingMinutes = Math.Max(1, (int)Math.Ceiling(remaining.TotalMinutes));
+                    if (remainingMinutes != _lastReportedPauseMinutes)
+                    {
+                        _lastReportedPauseMinutes = remainingMinutes;
+                        disconnectedPauseMinuteChanged = true;
+                    }
+                }
+            }
+
+            _state = (!_settings.Enabled || IsTimedPauseActive) ? DimmingState.Disabled : DimmingState.ActiveBright;
+            _wakeReason = !_settings.Enabled
+                ? ActiveWakeReason.Paused
+                : (IsTimedPauseActive
+                    ? ActiveWakeReason.TimedPause
+                    : (_targetResolution.SelectionKind == TargetSelectionKind.ManualDisconnected
+                        ? ActiveWakeReason.TargetDisconnected
+                        : ActiveWakeReason.None));
+
+            if (disconnectedPauseExpired || disconnectedPauseMinuteChanged)
+            {
+                SettingsChanged?.Invoke();
+            }
+
+            if (forceNotification ||
+                disconnectedPauseExpired ||
+                disconnectedPauseMinuteChanged ||
+                _state != prevState ||
+                _wakeReason != prevReason)
+            {
+                StatusChanged?.Invoke();
+            }
             return;
         }
 
