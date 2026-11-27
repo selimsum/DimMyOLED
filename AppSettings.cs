@@ -1,7 +1,23 @@
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using Microsoft.Win32;
 
 namespace DimMyOLED;
+
+[JsonConverter(typeof(JsonStringEnumConverter))]
+internal enum DimmingMode
+{
+    TwoStage,
+    ProgressiveBlackout
+}
+
+[JsonConverter(typeof(JsonStringEnumConverter))]
+internal enum AppThemeMode
+{
+    System,
+    Light,
+    Dark
+}
 
 internal sealed class AppSettings
 {
@@ -20,15 +36,19 @@ internal sealed class AppSettings
 
     public bool Enabled { get; set; } = true;
     public string? PreferredMonitorId { get; set; } = null;
+    public DimmingMode DimmingMode { get; set; } = DimmingMode.TwoStage;
     public int NormalDimPercent { get; set; } = 70;
     public double LingerDelaySeconds { get; set; } = 1.5;
+    public int ProgressiveDurationSeconds { get; set; } = 180;
     public bool DeepBlackoutEnabled { get; set; } = true;
     public int DeepBlackoutPercent { get; set; } = 98;
     public int DeepBlackoutTimeoutMinutes { get; set; } = 3;
+    public bool SkipBlackoutWhenWindowOpen { get; set; } = true;
     public bool SmartKeyboardWakeEnabled { get; set; } = true;
     public bool FullscreenBypassEnabled { get; set; } = true;
     public bool TaskbarCutoutEnabled { get; set; } = false;
     public bool StartWithWindows { get; set; } = false;
+    public AppThemeMode ThemeMode { get; set; } = AppThemeMode.System;
 
     public void Clamp()
     {
@@ -38,10 +58,37 @@ internal sealed class AppSettings
             PreferredMonitorId = null;
         }
 
+        if (!Enum.IsDefined(DimmingMode))
+        {
+            DimmingMode = DimmingMode.TwoStage;
+        }
+
+        if (!Enum.IsDefined(ThemeMode))
+        {
+            ThemeMode = AppThemeMode.System;
+        }
+
         NormalDimPercent = Math.Clamp(NormalDimPercent, 10, 95);
-        LingerDelaySeconds = Math.Clamp(Math.Round(LingerDelaySeconds, 1), 0.2, 15.0);
+        LingerDelaySeconds = Math.Clamp(Math.Round(LingerDelaySeconds, 1), 0.2, 60.0);
+        ProgressiveDurationSeconds = Math.Clamp(ProgressiveDurationSeconds, 5, 3600);
         DeepBlackoutPercent = Math.Clamp(DeepBlackoutPercent, 80, 100);
         DeepBlackoutTimeoutMinutes = Math.Clamp(DeepBlackoutTimeoutMinutes, 1, 60);
+    }
+
+    public static string FormatDuration(int totalSeconds)
+    {
+        int clamped = Math.Max(0, totalSeconds);
+        int mins = clamped / 60;
+        int secs = clamped % 60;
+        if (mins == 0)
+        {
+            return $"{secs}s";
+        }
+        if (secs == 0)
+        {
+            return $"{mins}m";
+        }
+        return $"{mins}m {secs:D2}s";
     }
 
     public static AppSettings CreateDefaults()
