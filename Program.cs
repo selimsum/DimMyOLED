@@ -577,9 +577,9 @@ internal static class Program
                     Console.Error.WriteLine($"SELF-TEST FAIL: Expected LingerDelaySeconds=45.0 in SettingsForm, got {form.DisplayedLingerSeconds}.");
                     return 10;
                 }
-                if (!string.Equals(form.DisplayedLingerText, "45.0s", StringComparison.Ordinal))
+                if (!string.Equals(form.DisplayedLingerText, "45s", StringComparison.Ordinal))
                 {
-                    Console.Error.WriteLine($"SELF-TEST FAIL: Expected DisplayedLingerText='45.0s', got '{form.DisplayedLingerText}'.");
+                    Console.Error.WriteLine($"SELF-TEST FAIL: Expected DisplayedLingerText='45s', got '{form.DisplayedLingerText}'.");
                     return 14;
                 }
 
