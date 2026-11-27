@@ -644,6 +644,7 @@ internal sealed class FluentSlider : Control, IFluentThemed
     private int _value;
     private int _smallChange = 1;
     private int _largeChange = 5;
+    private int _step = 1;
     private bool _hovered;
     private bool _dragging;
 
@@ -700,6 +701,12 @@ internal sealed class FluentSlider : Control, IFluentThemed
         set => _largeChange = Math.Max(1, value);
     }
 
+    public int Step
+    {
+        get => _step;
+        set => _step = Math.Max(1, value);
+    }
+
     public int Value
     {
         get => _value;
@@ -749,8 +756,8 @@ internal sealed class FluentSlider : Control, IFluentThemed
 
         int next = e.KeyCode switch
         {
-            Keys.Left or Keys.Down => _value - _smallChange,
-            Keys.Right or Keys.Up => _value + _smallChange,
+            Keys.Left or Keys.Down => StepDown(_value),
+            Keys.Right or Keys.Up => StepUp(_value),
             Keys.PageDown => _value - _largeChange,
             Keys.PageUp => _value + _largeChange,
             Keys.Home => _minimum,
@@ -833,7 +840,7 @@ internal sealed class FluentSlider : Control, IFluentThemed
         int deltaSteps = Math.Sign(e.Delta);
         if (deltaSteps != 0)
         {
-            Value = _value + deltaSteps * _smallChange;
+            Value = deltaSteps > 0 ? StepUp(_value) : StepDown(_value);
         }
     }
 
@@ -855,13 +862,40 @@ internal sealed class FluentSlider : Control, IFluentThemed
         Invalidate();
     }
 
+    private int StepUp(int current)
+    {
+        if (_step <= 1)
+        {
+            return current + _smallChange;
+        }
+        int next = (current % _step != 0)
+            ? ((current / _step) + 1) * _step
+            : current + _step;
+        return Math.Clamp(next, _minimum, _maximum);
+    }
+
+    private int StepDown(int current)
+    {
+        if (_step <= 1)
+        {
+            return current - _smallChange;
+        }
+        int next = (current % _step != 0)
+            ? (current / _step) * _step
+            : current - _step;
+        return Math.Clamp(next, _minimum, _maximum);
+    }
+
     private void UpdateValueFromX(int x)
     {
         int thumbDiam = LogicalToDeviceUnits(18);
         int padX = thumbDiam / 2 + LogicalToDeviceUnits(2);
         int trackWidth = Math.Max(1, ClientSize.Width - padX * 2);
         double ratio = Math.Clamp((double)(x - padX) / trackWidth, 0.0, 1.0);
-        int target = _minimum + (int)Math.Round(ratio * (_maximum - _minimum));
+        double raw = _minimum + ratio * (_maximum - _minimum);
+        int target = _step > 1
+            ? Math.Clamp((int)Math.Round(raw / _step) * _step, _minimum, _maximum)
+            : _minimum + (int)Math.Round(ratio * (_maximum - _minimum));
         Value = target;
     }
 

@@ -545,6 +545,8 @@ internal sealed class SettingsForm : Form
         lingerHeaderRow.Controls.Add(_lingerValueLabel, 1, 0);
 
         _lingerTrack = CreateSlider(2, 600, 50, "Linger Delay Before Dimming", "1.5 seconds");
+        _lingerTrack.Step = 10;
+        _lingerTrack.SmallChange = 10;
         _lingerTrack.ValueChanged += (_, _) =>
         {
             double seconds = _lingerTrack.Value / 10.0;
