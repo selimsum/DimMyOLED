@@ -120,9 +120,9 @@ internal sealed class SettingsForm : Form
 
         _toolTip = new ToolTip
         {
-            AutoPopDelay = 7000,
+            AutoPopDelay = 14000,
             InitialDelay = 400,
-            ReshowDelay = 200,
+            ReshowDelay = 150,
             ShowAlways = true
         };
 
@@ -293,6 +293,7 @@ internal sealed class SettingsForm : Form
             _controller.ResumeFromPause();
             ShowFeedback("Dimming resumed", isPositive: true);
         };
+        SetTooltip("End the timed pause early and immediately resume automatic OLED dimming.", _resumePauseBtn);
 
         _enabledCheck = CreateToggleSwitch("&Dimming Enabled", switchOnRight: false);
         _enabledCheck.Font = _boldFont;
@@ -301,7 +302,9 @@ internal sealed class SettingsForm : Form
         _enabledCheck.AccessibleName = "Dimming Enabled";
         _enabledCheck.AccessibleDescription = "Master toggle to enable or pause automatic OLED dimming";
         _enabledCheck.CheckedChanged += (_, _) => ApplyChanges(deferDiskSave: false);
-        _toolTip.SetToolTip(_enabledCheck, "Enable or pause automatic dimming on your target OLED monitor.");
+        SetTooltip(
+            "Master switch for automatic OLED dimming. Turn off to keep the screen bright indefinitely without changing your schedule.",
+            _enabledCheck);
 
         rightHeaderTable.Controls.Add(_resumePauseBtn, 0, 0);
         rightHeaderTable.Controls.Add(_enabledCheck, 1, 0);
@@ -353,7 +356,10 @@ internal sealed class SettingsForm : Form
                 FitHeightToContent();
             }
         };
-        _toolTip.SetToolTip(_monitorCombo, "Choose which connected display gets dimmed when inactive.");
+        SetTooltip(
+            "Choose which display DimMyOLED protects. Auto-detect checks EDID/HDR metadata for OLED panels; manual selection pins a monitor by hardware ID and serial (surviving dock changes) and pauses if unplugged.",
+            monitorHeader,
+            _monitorCombo);
 
         _identifyBtn = CreateActionButton("&Identify", isAccent: false);
         _identifyBtn.Anchor = AnchorStyles.Right;
@@ -365,7 +371,9 @@ internal sealed class SettingsForm : Form
             _controller.IdentifyTargetMonitor();
             ShowFeedback("Identifying target display...", isPositive: true);
         };
-        _toolTip.SetToolTip(_identifyBtn, "Flash a brief banner on the targeted display to confirm it physically.");
+        SetTooltip(
+            "Briefly flash a non-intrusive banner on the targeted display so you can confirm which physical monitor will be dimmed.",
+            _identifyBtn);
 
         _refreshMonitorsBtn = CreateActionButton("&Refresh", isAccent: false);
         _refreshMonitorsBtn.Anchor = AnchorStyles.Right;
@@ -381,7 +389,9 @@ internal sealed class SettingsForm : Form
             FitHeightToContent();
             ShowFeedback("Display list refreshed", isPositive: true);
         };
-        _toolTip.SetToolTip(_refreshMonitorsBtn, "Re-scan connected monitors after docking or plugging in a display.");
+        SetTooltip(
+            "Re-scan connected displays after plugging in a monitor or changing dock/display settings.",
+            _refreshMonitorsBtn);
 
         monitorRow.Controls.Add(_monitorCombo, 0, 0);
         monitorRow.Controls.Add(_identifyBtn, 1, 0);
@@ -418,7 +428,9 @@ internal sealed class SettingsForm : Form
                 ShowFeedback("Could not access clipboard", isPositive: false);
             }
         };
-        _toolTip.SetToolTip(_copyDisplayInfoBtn, "Copy display detection details to clipboard (without serial numbers).");
+        SetTooltip(
+            "Copy display detection and EDID/HDR details to the clipboard (without serial numbers) for troubleshooting.",
+            _copyDisplayInfoBtn);
 
         _monitorHintRow.Controls.Add(_monitorDetectionHintLabel, 0, 0);
         _monitorHintRow.Controls.Add(_copyDisplayInfoBtn, 1, 0);
@@ -489,7 +501,9 @@ internal sealed class SettingsForm : Form
             }
             UpdatePreviewButtons();
         };
-        _toolTip.SetToolTip(_previewDimBtn, "Temporarily preview Normal Dim Opacity on the target display for 3 seconds.");
+        SetTooltip(
+            "Temporarily preview Normal Dim Opacity on the target display for 3 seconds (click again to stop early).",
+            _previewDimBtn);
 
         headerRow.Controls.Add(sectionHeader, 0, 0);
         headerRow.Controls.Add(_previewDimBtn, 1, 0);
@@ -524,9 +538,10 @@ internal sealed class SettingsForm : Form
             ApplyChanges(deferDiskSave: false);
             FitHeightToContent();
         };
-        _toolTip.SetToolTip(
-            _dimmingModeCombo,
-            "Two-Stage fades to Normal Dim then Deep-Blackout; Progressive continuously ramps from 0% to 100% full blackout.");
+        SetTooltip(
+            "Two-Stage dims first to a readable level (Normal Dim), then drops to near-black after extended idle. Progressive skips the fixed step and continuously darkens from 0% to 100% blackout.",
+            modeLabel,
+            _dimmingModeCombo);
 
         modeRow.Controls.Add(modeLabel, 0, 0);
         modeRow.Controls.Add(_dimmingModeCombo, 1, 0);
@@ -557,7 +572,11 @@ internal sealed class SettingsForm : Form
         };
         _lingerTrack.MouseUp += (_, _) => ApplyChanges(deferDiskSave: false);
         _lingerTrack.KeyUp += (_, _) => ApplyChanges(deferDiskSave: false);
-        _toolTip.SetToolTip(_lingerTrack, "Grace period after leaving the OLED before dimming begins.");
+        SetTooltip(
+            "Grace period after your cursor leaves the OLED (and no wake rule holds it bright) before dimming begins. Prevents flickering when briefly crossing screens.",
+            lingerTitle,
+            _lingerValueLabel,
+            _lingerTrack);
 
         // Row 4: Divider
         var divider = CreateDivider(new Padding(0, 4, 0, 8));
@@ -594,7 +613,11 @@ internal sealed class SettingsForm : Form
         };
         _normalDimTrack.MouseUp += (_, _) => ApplyChanges(deferDiskSave: false);
         _normalDimTrack.KeyUp += (_, _) => ApplyChanges(deferDiskSave: false);
-        _toolTip.SetToolTip(_normalDimTrack, "Initial darkness applied once your cursor leaves the OLED display.");
+        SetTooltip(
+            "Overlay darkness in Stage 1 (higher % = darker; 70% keeps text readable while cutting OLED wear). Software overlay only — everything underneath stays click-through.",
+            normalDimTitle,
+            _normalDimValueLabel,
+            _normalDimTrack);
 
         // Two-Stage Row 2: Divider before Deep-Blackout
         var blackoutDivider = CreateDivider(new Padding(0, 4, 0, 8));
@@ -621,7 +644,9 @@ internal sealed class SettingsForm : Form
             ApplyChanges(deferDiskSave: false);
             FitHeightToContent();
         };
-        _toolTip.SetToolTip(_blackoutCheck, "Deepen dimming further when the OLED stays idle for several minutes.");
+        SetTooltip(
+            "Stage 2 protection: automatically drops from Normal Dim to near-black (or 100% pixel-off) after extended inactivity for maximum burn-in prevention.",
+            _blackoutCheck);
 
         _blackoutTimeoutLabel = new Label
         {
@@ -649,7 +674,10 @@ internal sealed class SettingsForm : Form
             _blackoutTimeoutNumeric.AccessibleDescription = $"{(int)_blackoutTimeoutNumeric.Value} minutes after leaving the OLED display";
             ApplyChanges(deferDiskSave: false);
         };
-        _toolTip.SetToolTip(_blackoutTimeoutNumeric, "Minutes of continuous inactivity after leaving the OLED display before Deep-Blackout begins.");
+        SetTooltip(
+            "Minutes before Stage 2 Deep-Blackout begins. Counts from leaving the OLED — or from when the last open window on it is closed/minimized if the window guard below is enabled.",
+            _blackoutTimeoutLabel,
+            _blackoutTimeoutNumeric);
 
         _previewBlackoutBtn = CreateActionButton("Test (&3s)", isAccent: false);
         _previewBlackoutBtn.Anchor = AnchorStyles.Right;
@@ -669,7 +697,9 @@ internal sealed class SettingsForm : Form
             }
             UpdatePreviewButtons();
         };
-        _toolTip.SetToolTip(_previewBlackoutBtn, "Safely test Deep-Blackout opacity for 3 seconds before leaving it unattended.");
+        SetTooltip(
+            "Safely test Deep-Blackout opacity on the target display for 3 seconds to see how dark it looks before leaving it unattended.",
+            _previewBlackoutBtn);
 
         blackoutHeaderRow.Controls.Add(_blackoutCheck, 0, 0);
         blackoutHeaderRow.Controls.Add(_blackoutTimeoutLabel, 1, 0);
@@ -714,7 +744,11 @@ internal sealed class SettingsForm : Form
         };
         _blackoutOpacityTrack.MouseUp += (_, _) => ApplyChanges(deferDiskSave: false);
         _blackoutOpacityTrack.KeyUp += (_, _) => ApplyChanges(deferDiskSave: false);
-        _toolTip.SetToolTip(_blackoutOpacityTrack, "Near-black opacity for long idle periods (100% turns pixels completely black).");
+        SetTooltip(
+            "Overlay darkness during Stage 2 Deep-Blackout. 98% keeps faint silhouettes visible so you know the screen is on; 100% turns OLED pixels completely off until woken.",
+            _blackoutOpacityTitle,
+            _blackoutOpacityValueLabel,
+            _blackoutOpacityTrack);
 
         _blackoutHintLabel = new Label
         {
@@ -745,9 +779,9 @@ internal sealed class SettingsForm : Form
             ApplyChanges(deferDiskSave: false);
             FitHeightToContent();
         };
-        _toolTip.SetToolTip(
-            _skipBlackoutWhenWindowOpenCheck,
-            "Cap dimming at Normal Dim while any open window is on the OLED screen. Blackout resumes after the last window is closed, minimized, or moved away.");
+        SetTooltip(
+            "Prevents full blackout while any open window sits on the OLED (useful for chat, docs, or dashboards). Caps dimming at Normal Dim Opacity until the last window is closed, minimized, or moved away.",
+            _skipBlackoutWhenWindowOpenCheck);
 
         _twoStagePanel.Controls.Add(normalDimHeaderRow, 0, 0);
         _twoStagePanel.Controls.Add(_normalDimTrack, 0, 1);
@@ -814,8 +848,13 @@ internal sealed class SettingsForm : Form
 
         _progressiveMinNumeric.ValueChanged += (_, _) => OnProgressiveDurationChanged();
         _progressiveSecNumeric.ValueChanged += (_, _) => OnProgressiveDurationChanged();
-        _toolTip.SetToolTip(_progressiveMinNumeric, "Minutes to smoothly dim from 0% to 100% full blackout (5s – 60m total).");
-        _toolTip.SetToolTip(_progressiveSecNumeric, "Seconds to smoothly dim from 0% to 100% full blackout (5s – 60m total).");
+        SetTooltip(
+            "Total ramp time (5s – 60m) to smoothly fade from 0% to 100% pixel-off blackout after the Linger Delay finishes.",
+            progressiveDurationLabel,
+            _progressiveMinNumeric,
+            minUnitLabel,
+            _progressiveSecNumeric,
+            secUnitLabel);
 
         progressiveDurationRow.Controls.Add(progressiveDurationLabel, 0, 0);
         progressiveDurationRow.Controls.Add(_progressiveMinNumeric, 1, 0);
@@ -878,10 +917,18 @@ internal sealed class SettingsForm : Form
         _taskbarCutoutCheck.CheckedChanged += (_, _) => ApplyChanges(deferDiskSave: false);
         _startWithWindowsCheck.CheckedChanged += (_, _) => ApplyChanges(deferDiskSave: false);
 
-        _toolTip.SetToolTip(_keyboardWakeCheck, "Keep the OLED bright when you Alt+Tab to a window on it, until focus leaves or the mouse moves.");
-        _toolTip.SetToolTip(_fullscreenBypassCheck, "Automatically suspend dimming while a fullscreen video or app is visible on the OLED screen.");
-        _toolTip.SetToolTip(_taskbarCutoutCheck, "Exclude the Windows taskbar strip from the dimming overlay.");
-        _toolTip.SetToolTip(_startWithWindowsCheck, "Launch DimMyOLED automatically in the system tray when signing in to Windows.");
+        SetTooltip(
+            "Keeps the OLED bright when you Alt+Tab or switch focus to a window on it while your cursor is elsewhere. Releases once focus leaves or you move the mouse (>15px) on another screen.",
+            _keyboardWakeCheck);
+        SetTooltip(
+            "Suspends dimming while a true fullscreen video, game, or F11 app covers the OLED. Standard maximized windows with titlebars still dim normally to protect static apps.",
+            _fullscreenBypassCheck);
+        SetTooltip(
+            "Excludes the Windows taskbar strip from the overlay so the clock, tray, and open apps stay bright. Leave off for full edge-to-edge burn-in protection over static taskbar icons.",
+            _taskbarCutoutCheck);
+        SetTooltip(
+            "Automatically launches DimMyOLED minimized in the system tray when you sign in to Windows.",
+            _startWithWindowsCheck);
 
         var themeDivider = CreateDivider(new Padding(0, 6, 0, 8));
 
@@ -907,7 +954,10 @@ internal sealed class SettingsForm : Form
             ApplyTheme(ThemeManager.GetPalette(DisplayedThemeMode));
             ApplyChanges(deferDiskSave: false);
         };
-        _toolTip.SetToolTip(_themeSelector, "Match your Windows 11 theme automatically, or pin Light or Dark mode.");
+        SetTooltip(
+            "Match your Windows Light/Dark app theme automatically, or pin Light or Dark mode for Settings and the tray menu.",
+            themeLabel,
+            _themeSelector);
 
         themeRow.Controls.Add(themeLabel, 0, 0);
         themeRow.Controls.Add(_themeSelector, 1, 0);
@@ -1351,6 +1401,28 @@ internal sealed class SettingsForm : Form
         }
     }
 
+    private void SetTooltip(string text, params Control[] controls)
+    {
+        foreach (Control control in controls)
+        {
+            if (!string.Equals(_toolTip.GetToolTip(control), text, StringComparison.Ordinal))
+            {
+                _toolTip.SetToolTip(control, text);
+            }
+
+            if (control is NumericUpDown)
+            {
+                foreach (Control child in control.Controls)
+                {
+                    if (!string.Equals(_toolTip.GetToolTip(child), text, StringComparison.Ordinal))
+                    {
+                        _toolTip.SetToolTip(child, text);
+                    }
+                }
+            }
+        }
+    }
+
     private void UpdateModePanelsVisibility()
     {
         bool progressive = _dimmingModeCombo.SelectedIndex == 1;
@@ -1362,11 +1434,11 @@ internal sealed class SettingsForm : Form
             UpdateProgressiveHintText();
         }
         UpdateSkipBlackoutToggleVisibility();
-        _toolTip.SetToolTip(
-            _previewDimBtn,
+        SetTooltip(
             progressive
-                ? "Preview the progressive ramp from 0% to 100% full blackout over 3 seconds."
-                : "Temporarily preview Normal Dim Opacity on the target display for 3 seconds.");
+                ? "Preview the smooth ramp from 0% to 100% full blackout compressed into 3 seconds (click again to stop early)."
+                : "Temporarily preview Normal Dim Opacity on the target display for 3 seconds (click again to stop early).",
+            _previewDimBtn);
     }
 
     private void UpdateSkipBlackoutToggleVisibility()
@@ -1637,6 +1709,21 @@ internal sealed class SettingsForm : Form
         {
             _monitorDetectionHintLabel.Visible = showHint;
         }
+
+        string hintTip = res.SelectionKind switch
+        {
+            TargetSelectionKind.ManualDisconnected =>
+                "A pinned monitor stays reserved instead of falling back to another screen. Reconnect it or choose Auto-detect above.",
+            TargetSelectionKind.ManualMatch => string.Empty,
+            TargetSelectionKind.AutoDetected when res.IsAmbiguous =>
+                "Multiple OLED candidates were detected (secondary is preferred). Pick the exact screen above or click Identify to verify.",
+            TargetSelectionKind.AutoDetected =>
+                "Shows the signal used to identify this OLED panel (such as model name, panel ID, or HDR true-black luminance).",
+            TargetSelectionKind.AutoFallback =>
+                "Windows has no universal OLED flag, so unrecognized panels fall back to the secondary display. Select your OLED manually above if needed.",
+            _ => "Connect or enable a display, then click Refresh."
+        };
+        SetTooltip(hintTip, _monitorDetectionHintLabel);
     }
 
     private void UpdateStatusBanner()
@@ -1745,6 +1832,49 @@ internal sealed class SettingsForm : Form
         };
 
         _stateBadge.SetState(badgeText, fg, bg);
+
+        string statusTip = _controller.CurrentState switch
+        {
+            DimmingState.Disabled when isTimedPaused =>
+                "Automatic dimming is temporarily paused. Click Resume Now or use the tray menu to resume early.",
+            DimmingState.Disabled =>
+                "Automatic dimming is turned off. Turn on Dimming Enabled to resume OLED protection.",
+            DimmingState.ActiveBright when _controller.WakeReason == ActiveWakeReason.SingleMonitorStandby =>
+                "Only one display is active, so dimming stays in standby to avoid dimming your sole screen.",
+            DimmingState.ActiveBright when _controller.WakeReason == ActiveWakeReason.TargetDisconnected =>
+                "Your pinned display is disconnected. Dimming stays in standby instead of dimming another monitor until it reconnects.",
+            DimmingState.ActiveBright when _controller.WakeReason == ActiveWakeReason.FullscreenApp =>
+                "A fullscreen video, game, or F11 app is detected on the OLED, so dimming is temporarily bypassed.",
+            DimmingState.ActiveBright when _controller.WakeReason == ActiveWakeReason.KeyboardFocus =>
+                "A window on the OLED has keyboard focus (Smart Keyboard Focus Wake). Stays bright until focus leaves or you move the mouse (>15px).",
+            DimmingState.ActiveBright when _controller.WakeReason == ActiveWakeReason.CursorOnTarget =>
+                "Your cursor is on the OLED display, keeping it at full brightness.",
+            DimmingState.ActiveBright =>
+                "The OLED display is currently at full brightness.",
+            DimmingState.Lingering =>
+                "Waiting out the Linger Delay after your cursor left the OLED before starting to dim.",
+            DimmingState.NormalDim when _controller.WakeReason == ActiveWakeReason.PreviewActive =>
+                "Previewing Normal Dim Opacity for 3 seconds. Click Stop Preview to end early.",
+            DimmingState.NormalDim when _controller.IsBlackoutDeferredByOpenWindow =>
+                "Dimming is held at Normal Dim because an open window is on the OLED. Deep-Blackout starts after all windows there are closed, minimized, or moved off.",
+            DimmingState.NormalDim =>
+                "Stage 1 active: a click-through black overlay is dimming the OLED. Move your cursor there or Alt+Tab to a window on it to wake instantly.",
+            DimmingState.ProgressiveDim when _controller.WakeReason == ActiveWakeReason.PreviewActive =>
+                "Previewing the progressive fade to 100% full blackout compressed into 3 seconds.",
+            DimmingState.ProgressiveDim when _controller.IsBlackoutDeferredByOpenWindow =>
+                "Progressive dimming is capped at Normal Dim Opacity while a window is open on the OLED. It will resume toward 100% blackout once no windows remain there.",
+            DimmingState.ProgressiveDim =>
+                "Gradually darkening toward 100% pixel-off blackout. Move your cursor onto the OLED or Alt+Tab to a window on it to wake instantly.",
+            DimmingState.DeepBlackout when _controller.WakeReason == ActiveWakeReason.PreviewActive =>
+                "Testing Deep-Blackout opacity for 3 seconds. Click Stop to end early.",
+            DimmingState.DeepBlackout when _controller.Settings.DimmingMode == DimmingMode.ProgressiveBlackout =>
+                "100% full blackout active — OLED pixels are completely black to prevent burn-in. Move your cursor onto the OLED or Alt+Tab to a window on it to wake.",
+            DimmingState.DeepBlackout =>
+                "Stage 2 Deep-Blackout active for extended idle protection. Move your cursor onto the OLED or Alt+Tab to a window on it to wake instantly.",
+            _ => "Current OLED protection status."
+        };
+        SetTooltip(statusTip, _stateBadge, _statusBanner);
+
         UpdateDetectionHint();
     }
 
