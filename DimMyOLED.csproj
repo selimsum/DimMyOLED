@@ -8,6 +8,7 @@
     <UseWindowsForms>true</UseWindowsForms>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
+    <ApplicationIcon>DimMyOLED.ico</ApplicationIcon>
     <AssemblyName>DimMyOLED</AssemblyName>
     <RootNamespace>DimMyOLED</RootNamespace>
     <Version>1.2.1</Version>
