@@ -1810,8 +1810,8 @@ internal sealed class FluentInfoBadge : Control, IFluentThemed
             true);
         SetStyle(ControlStyles.Selectable, false);
         TabStop = false;
+        AutoSize = true;
         AccessibleRole = AccessibleRole.Graphic;
-        Size = GetPreferredSize(Size.Empty);
     }
 
     public void ApplyTheme(ThemePalette palette)
