@@ -1174,10 +1174,10 @@ internal sealed class SettingsForm : Form
     }
 
     private static string FormatSeconds(double seconds) =>
-        string.Create(CultureInfo.InvariantCulture, $"{seconds:0.0}s");
+        string.Create(CultureInfo.InvariantCulture, $"{seconds:0.#}s");
 
     private static string FormatSecondsAccessible(double seconds) =>
-        string.Create(CultureInfo.InvariantCulture, $"{seconds:0.0} seconds");
+        string.Create(CultureInfo.InvariantCulture, $"{seconds:0.#} seconds");
 
     private void PopulateMonitors(string? preferredMonitorId = null, string? preferredMonitorSerial = null)
     {
@@ -1617,10 +1617,7 @@ internal sealed class SettingsForm : Form
         {
             TargetSelectionKind.ManualDisconnected =>
                 "Saved display is disconnected — dimming paused until reconnected.",
-            TargetSelectionKind.ManualMatch =>
-                res.Confidence >= OledDetectionConfidence.Medium
-                    ? $"Pinned display · {res.Reason}"
-                    : "Pinned display active.",
+            TargetSelectionKind.ManualMatch => string.Empty,
             TargetSelectionKind.AutoDetected when res.IsAmbiguous =>
                 $"Multiple OLED displays found ({res.Reason}) — pick one or click Identify.",
             TargetSelectionKind.AutoDetected =>
@@ -1633,6 +1630,12 @@ internal sealed class SettingsForm : Form
         if (!string.Equals(_monitorDetectionHintLabel.Text, text, StringComparison.Ordinal))
         {
             _monitorDetectionHintLabel.Text = text;
+        }
+
+        bool showHint = !string.IsNullOrEmpty(text);
+        if (_monitorDetectionHintLabel.Visible != showHint)
+        {
+            _monitorDetectionHintLabel.Visible = showHint;
         }
     }
 

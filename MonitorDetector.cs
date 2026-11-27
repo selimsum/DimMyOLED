@@ -83,11 +83,20 @@ internal sealed class MonitorInfo
         }
     }
 
+    public string BrandName => MonitorDetector.GetBrandName(HardwareId);
+
     public string DisplayLabel
     {
         get
         {
             string name = ShortName;
+            string brand = BrandName;
+            if (!string.IsNullOrEmpty(brand) &&
+                !name.Contains(brand, StringComparison.OrdinalIgnoreCase))
+            {
+                name = $"{brand} {name}";
+            }
+
             string hwTag = !string.IsNullOrWhiteSpace(HardwareId) && !name.Contains(HardwareId, StringComparison.OrdinalIgnoreCase)
                 ? $" [{HardwareId}]"
                 : string.Empty;
@@ -651,6 +660,50 @@ internal static unsafe class MonitorDetector
         (!string.IsNullOrWhiteSpace(m.FriendlyName) ? 1 : 0) +
         (!string.IsNullOrWhiteSpace(m.EdidPanelText) ? 1 : 0) +
         (!string.IsNullOrWhiteSpace(m.EdidSerial) ? 1 : 0);
+
+    internal static string GetBrandName(string? hardwareId)
+    {
+        if (string.IsNullOrWhiteSpace(hardwareId) || hardwareId.Length < 3)
+        {
+            return string.Empty;
+        }
+
+        return hardwareId[..3].ToUpperInvariant() switch
+        {
+            "ACR" => "Acer",
+            "AOC" => "AOC",
+            "APP" => "Apple",
+            "ASR" => "ASRock",
+            "ASU" or "AUS" => "ASUS",
+            "AUO" => "AUO",
+            "BNQ" => "BenQ",
+            "BOE" => "BOE",
+            "CMN" or "CMO" => "Innolux",
+            "COR" => "Corsair",
+            "DEL" => "Dell",
+            "EIZ" or "ENC" => "EIZO",
+            "FUS" => "Fujitsu",
+            "GBT" => "Gigabyte",
+            "GSM" or "LGD" => "LG",
+            "HPN" or "HWP" => "HP",
+            "HSD" => "HannStar",
+            "IVM" => "iiyama",
+            "KTC" => "KTC",
+            "LEN" => "Lenovo",
+            "MEI" or "PAN" => "Panasonic",
+            "MSI" => "MSI",
+            "NEC" => "NEC",
+            "PHL" => "Philips",
+            "RAZ" => "Razer",
+            "SAM" or "SDC" or "SEC" => "Samsung",
+            "SHP" => "Sharp",
+            "SNY" => "Sony",
+            "SPT" => "Sceptre",
+            "TOS" => "Toshiba",
+            "VSC" => "ViewSonic",
+            _ => string.Empty
+        };
+    }
 
     internal static string ExtractHardwareId(string devicePath, ushort edidManufactureId, ushort edidProductCodeId)
     {
