@@ -22,6 +22,9 @@ I wanted something that:
 
 DimMyOLED draws a click-through, non-activating black overlay window over the target monitor and fades its opacity. The overlay never takes focus or intercepts mouse input.
 
+- **OLED auto-detection & display pinning:** scores connected displays using Registry EDID metadata and DisplayConfig signals—explicit OLED keywords (`OLED`, `QD-OLED`, `AMOLED`, `WOLED`, `POLED`), laptop AMOLED panel IDs (`ATNA*`), known OLED monitor/TV signatures, and CTA-861 HDR true-black luminance (`<= 0.01` nits)—without WMI or DXGI overhead.
+- **Reliable manual selection:** pins a chosen display by `DevicePath` and EDID serial (so identical dual monitors stay distinct and survive port/dock changes), and pauses in standby if a pinned display is disconnected instead of dimming another screen.
+- **Built-in diagnostics:** Settings shows why the target display was picked alongside **Identify** and **Copy Info** (copies EDID/detection details without serial numbers).
 - **Two-Stage mode:** after a short linger delay the screen dims to a normal level (default 70%). After a few minutes it goes to deep blackout (default 98%).
 - **Progressive mode:** the screen dims smoothly from 0% to 100% over a configurable time.
 - **Instant wake** when the cursor enters the monitor or a window on it gets keyboard focus.
@@ -32,7 +35,7 @@ DimMyOLED draws a click-through, non-activating black overlay window over the ta
 
 ## Known limitations
 
-- **Monitor auto-detection uses EDID and panel heuristics.** It checks display names, panel part numbers (`ATNA*`), known OLED monitor/TV model signatures, and CTA-861 HDR true-black luminance metadata. If an unrecognized panel isn't detected automatically, pick it manually in Settings (or run `DimMyOLED --list-monitors` / click **Copy Info** in Settings to inspect its EDID details).
+- **No universal OS `IsOled` flag on Windows:** brand-new or unlisted OLED panels that don't include `"OLED"` in their EDID name or advertise CTA-861 HDR true-black luminance may fall back to the secondary display. Pick your OLED manually in Settings, or use **Copy Info** / `--list-monitors` to inspect its EDID details.
 - Windows only (.NET 8, Windows Forms, Win32 APIs).
 - A software overlay does not change the panel's real brightness. It only blacks out pixels, which is what matters for OLED burn-in. It does not protect against burn-in from content you are actively viewing.
 - No installer, no auto-update.
@@ -56,7 +59,11 @@ To produce a standalone executable:
 dotnet publish -c Release -r win-x64 --self-contained false -o publish
 ```
 
-Launching the exe again while it is running opens the existing instance's Settings window. Use `--minimized` to start hidden in the tray.
+Launching the exe again while it is running opens the existing instance's Settings window. Available CLI flags:
+
+- `--minimized` — start hidden in the system tray.
+- `--list-monitors` — print detected displays, EDID/HDR metadata, and OLED match confidence (without raw serial numbers).
+- `--self-test` — run built-in overlay, layout, EDID, and detection verification checks.
 
 ## License
 
