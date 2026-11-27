@@ -710,6 +710,10 @@ internal sealed class FluentSlider : Control, IFluentThemed
             {
                 _value = clamped;
                 Invalidate();
+                if (_dragging && IsHandleCreated)
+                {
+                    Update();
+                }
                 AccessibilityNotifyClients(AccessibleEvents.ValueChange, -1);
                 ValueChanged?.Invoke(this, EventArgs.Empty);
             }
@@ -788,6 +792,10 @@ internal sealed class FluentSlider : Control, IFluentThemed
         Capture = true;
         UpdateValueFromX(e.X);
         Invalidate();
+        if (IsHandleCreated)
+        {
+            Update();
+        }
     }
 
     protected override void OnMouseMove(MouseEventArgs e)
@@ -807,6 +815,10 @@ internal sealed class FluentSlider : Control, IFluentThemed
             _dragging = false;
             Capture = false;
             Invalidate();
+            if (IsHandleCreated)
+            {
+                Update();
+            }
         }
     }
 

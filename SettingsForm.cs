@@ -79,6 +79,7 @@ internal sealed class SettingsForm : Form
     private FluentButton _closeBtn = null!;
 
     private bool _suppressApply;
+    private bool _isApplyingFromSelf;
     private bool _blackoutDetailsExpanded = true;
     private bool _isProgressiveModeSelected;
     private bool _feedbackIsPositive;
@@ -1178,46 +1179,64 @@ internal sealed class SettingsForm : Form
 
     private void PopulateMonitors(string? preferredMonitorId = null, string? preferredMonitorSerial = null)
     {
+        var items = new List<string> { "Auto-detect OLED display" };
+        var values = new List<(string? Id, string? Serial)> { (null, null) };
+
+        var labelCounts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        foreach (MonitorInfo m in _controller.Monitors)
+        {
+            string key = $"{m.ShortName}|{m.HardwareId}";
+            labelCounts[key] = labelCounts.GetValueOrDefault(key) + 1;
+        }
+
+        foreach (MonitorInfo m in _controller.Monitors)
+        {
+            string key = $"{m.ShortName}|{m.HardwareId}";
+            string label = labelCounts[key] > 1
+                ? $"{m.DisplayLabel} · {m.ShortDeviceLabel}"
+                : m.DisplayLabel;
+            items.Add(label);
+            string? serial = string.IsNullOrWhiteSpace(m.EdidSerial) ? null : m.EdidSerial;
+            values.Add((m.SelectionId, serial));
+        }
+
+        if (!string.IsNullOrWhiteSpace(preferredMonitorId))
+        {
+            int matchIdx = MonitorDetector.FindMatchingMonitorIndex(
+                preferredMonitorId,
+                preferredMonitorSerial,
+                _controller.Monitors);
+
+            if (matchIdx < 0)
+            {
+                string tag = MonitorDetector.ExtractDisplayIdTag(preferredMonitorId);
+                items.Add($"Saved display [{tag}] (Disconnected)");
+                values.Add((preferredMonitorId, preferredMonitorSerial));
+            }
+        }
+
+        if (AreMonitorListsEqual(items, values))
+        {
+            return;
+        }
+
         _suppressApply = true;
         try
         {
-            _monitorCombo.Items.Clear();
-            _monitorValues.Clear();
-
-            _monitorCombo.Items.Add("Auto-detect OLED display");
-            _monitorValues.Add((null, null));
-
-            var labelCounts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
-            foreach (MonitorInfo m in _controller.Monitors)
+            _monitorCombo.BeginUpdate();
+            try
             {
-                string key = $"{m.ShortName}|{m.HardwareId}";
-                labelCounts[key] = labelCounts.GetValueOrDefault(key) + 1;
-            }
-
-            foreach (MonitorInfo m in _controller.Monitors)
-            {
-                string key = $"{m.ShortName}|{m.HardwareId}";
-                string label = labelCounts[key] > 1
-                    ? $"{m.DisplayLabel} · {m.ShortDeviceLabel}"
-                    : m.DisplayLabel;
-                _monitorCombo.Items.Add(label);
-                string? serial = string.IsNullOrWhiteSpace(m.EdidSerial) ? null : m.EdidSerial;
-                _monitorValues.Add((m.SelectionId, serial));
-            }
-
-            if (!string.IsNullOrWhiteSpace(preferredMonitorId))
-            {
-                int matchIdx = MonitorDetector.FindMatchingMonitorIndex(
-                    preferredMonitorId,
-                    preferredMonitorSerial,
-                    _controller.Monitors);
-
-                if (matchIdx < 0)
+                _monitorCombo.Items.Clear();
+                _monitorValues.Clear();
+                foreach (string item in items)
                 {
-                    string tag = MonitorDetector.ExtractDisplayIdTag(preferredMonitorId);
-                    _monitorCombo.Items.Add($"Saved display [{tag}] (Disconnected)");
-                    _monitorValues.Add((preferredMonitorId, preferredMonitorSerial));
+                    _monitorCombo.Items.Add(item);
                 }
+                _monitorValues.AddRange(values);
+            }
+            finally
+            {
+                _monitorCombo.EndUpdate();
             }
         }
         finally
@@ -1226,13 +1245,40 @@ internal sealed class SettingsForm : Form
         }
     }
 
+    private bool AreMonitorListsEqual(List<string> items, List<(string? Id, string? Serial)> values)
+    {
+        if (_monitorCombo.Items.Count != items.Count || _monitorValues.Count != values.Count)
+        {
+            return false;
+        }
+
+        for (int i = 0; i < items.Count; i++)
+        {
+            if (!string.Equals(_monitorCombo.Items[i] as string, items[i], StringComparison.Ordinal))
+            {
+                return false;
+            }
+            if (!string.Equals(_monitorValues[i].Id, values[i].Id, StringComparison.OrdinalIgnoreCase) ||
+                !string.Equals(_monitorValues[i].Serial, values[i].Serial, StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
     private void LoadFromSettings(AppSettings s)
     {
         _suppressApply = true;
         try
         {
             _enabledCheck.Checked = s.Enabled;
-            _dimmingModeCombo.SelectedIndex = s.DimmingMode == DimmingMode.ProgressiveBlackout ? 1 : 0;
+            int targetModeIdx = s.DimmingMode == DimmingMode.ProgressiveBlackout ? 1 : 0;
+            if (_dimmingModeCombo.SelectedIndex != targetModeIdx)
+            {
+                _dimmingModeCombo.SelectedIndex = targetModeIdx;
+            }
 
             _normalDimTrack.Value = Math.Clamp(s.NormalDimPercent, 10, 95);
             _normalDimValueLabel.Text = $"{_normalDimTrack.Value}%";
@@ -1286,7 +1332,10 @@ internal sealed class SettingsForm : Form
                     selectedIdx = _monitorValues.Count - 1;
                 }
             }
-            _monitorCombo.SelectedIndex = selectedIdx;
+            if (_monitorCombo.SelectedIndex != selectedIdx)
+            {
+                _monitorCombo.SelectedIndex = selectedIdx;
+            }
 
             UpdateModePanelsVisibility();
             UpdateProgressiveHintText();
@@ -1306,6 +1355,10 @@ internal sealed class SettingsForm : Form
         _isProgressiveModeSelected = progressive;
         _twoStagePanel.Visible = !progressive;
         _progressivePanel.Visible = progressive;
+        if (progressive)
+        {
+            UpdateProgressiveHintText();
+        }
         UpdateSkipBlackoutToggleVisibility();
         _toolTip.SetToolTip(
             _previewDimBtn,
@@ -1358,11 +1411,20 @@ internal sealed class SettingsForm : Form
 
     private void UpdateProgressiveHintText()
     {
+        if (!_isProgressiveModeSelected)
+        {
+            return;
+        }
+
         string durText = AppSettings.FormatDuration(DisplayedProgressiveDurationSeconds);
         string lingerText = FormatSeconds(_lingerTrack.Value / 10.0);
-        _progressiveHintLabel.Text = _skipBlackoutWhenWindowOpenCheck.Checked
+        string text = _skipBlackoutWhenWindowOpenCheck.Checked
             ? $"Dims 0% to 100% over {durText} after {lingerText} linger; caps at {_normalDimTrack.Value}% while a window is open."
             : $"Smoothly dims from 0% to 100% full black over {durText} after the {lingerText} linger delay. Move cursor or Alt+Tab to wake.";
+        if (!string.Equals(_progressiveHintLabel.Text, text, StringComparison.Ordinal))
+        {
+            _progressiveHintLabel.Text = text;
+        }
     }
 
     private void UpdateBlackoutControlsEnabled()
@@ -1442,14 +1504,35 @@ internal sealed class SettingsForm : Form
         next.StartWithWindows = _startWithWindowsCheck.Checked;
         next.ThemeMode = DisplayedThemeMode;
 
-        bool ok = _controller.UpdateSettings(next, out string? errorMessage, persist: true, deferDiskSave: deferDiskSave);
-        if (!ok && !string.IsNullOrWhiteSpace(errorMessage))
+        bool ok;
+        _isApplyingFromSelf = true;
+        try
         {
-            ShowInlineError(errorMessage);
+            ok = _controller.UpdateSettings(next, out string? errorMessage, persist: true, deferDiskSave: deferDiskSave);
+            if (!ok && !string.IsNullOrWhiteSpace(errorMessage))
+            {
+                ShowInlineError(errorMessage);
+                if (_startWithWindowsCheck.Checked != _controller.Settings.StartWithWindows)
+                {
+                    _suppressApply = true;
+                    try
+                    {
+                        _startWithWindowsCheck.Checked = _controller.Settings.StartWithWindows;
+                    }
+                    finally
+                    {
+                        _suppressApply = false;
+                    }
+                }
+            }
+            else if (!deferDiskSave)
+            {
+                ClearInlineError();
+            }
         }
-        else if (!deferDiskSave)
+        finally
         {
-            ClearInlineError();
+            _isApplyingFromSelf = false;
         }
 
         SettingsApplied?.Invoke();
@@ -1482,7 +1565,7 @@ internal sealed class SettingsForm : Form
 
     private void OnControllerSettingsChanged()
     {
-        if (IsDisposed)
+        if (IsDisposed || _isApplyingFromSelf)
         {
             return;
         }
